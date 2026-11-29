@@ -251,15 +251,6 @@ func CreateLaporan(c *gin.Context) {
 		return
 	}
 
-	// Penilaian resmi tingkat keparahan hanya dapat ditetapkan oleh admin berwenang.
-	// Laporan baru dari warga selalu berstatus awal 'belum_dinilai'.
-	severity := "belum_dinilai"
-
-	aiModel := strings.TrimSpace(c.PostForm("ai_model"))
-	if len(aiModel) > 100 {
-		aiModel = aiModel[:100]
-	}
-
 	var aiConfidence *float64
 	if confStr := strings.TrimSpace(c.PostForm("ai_confidence")); confStr != "" {
 		if confVal, err := strconv.ParseFloat(confStr, 64); err == nil && !math.IsNaN(confVal) && !math.IsInf(confVal, 0) {
@@ -267,6 +258,21 @@ func CreateLaporan(c *gin.Context) {
 				aiConfidence = &confVal
 			}
 		}
+	}
+
+	// Estimasi severity otomatis hanya diterima jika AI confidence >= 85%
+	// dan nilainya valid; selain itu tetap 'belum_dinilai' untuk dicek admin.
+	severity := "belum_dinilai"
+	if aiConfidence != nil && *aiConfidence >= 0.85 {
+		switch strings.ToLower(strings.TrimSpace(c.PostForm("severity"))) {
+		case "ringan", "sedang", "berat":
+			severity = strings.ToLower(strings.TrimSpace(c.PostForm("severity")))
+		}
+	}
+
+	aiModel := strings.TrimSpace(c.PostForm("ai_model"))
+	if len(aiModel) > 100 {
+		aiModel = aiModel[:100]
 	}
 
 	laporan := models.LaporanKerusakan{
