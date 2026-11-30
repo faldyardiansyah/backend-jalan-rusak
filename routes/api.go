@@ -14,6 +14,7 @@ func SetupRoutes(r *gin.Engine) {
 
 	public := r.Group("/api")
 	{
+		public.GET("/captcha", controllers.GetCaptcha)
 		public.POST("/register", controllers.Register)
 		public.POST("/login", controllers.Login)
 		public.GET("/health", controllers.HealthCheck)

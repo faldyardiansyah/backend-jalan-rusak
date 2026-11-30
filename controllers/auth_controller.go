@@ -14,9 +14,11 @@ import (
 )
 
 type RegisterInput struct {
-	Nama     string `json:"name" binding:"required"`
-	Email    string `json:"email" binding:"required,email"`
-	Password string `json:"password" binding:"required,min=6"`
+	Nama          string `json:"name" binding:"required"`
+	Email         string `json:"email" binding:"required,email"`
+	Password      string `json:"password" binding:"required,min=6"`
+	CaptchaID     string `json:"captcha_id" binding:"required"`
+	CaptchaAnswer string `json:"captcha_answer" binding:"required"`
 }
 
 type LoginInput struct {
@@ -31,6 +33,15 @@ func Register(c *gin.Context) {
 			"status":  "error",
 			"message": err.Error(),
 			"error":   err.Error(),
+		})
+		return
+	}
+
+	if !VerifyCaptcha(input.CaptchaID, input.CaptchaAnswer) {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"status":  "error",
+			"message": "Jawaban verifikasi keamanan (CAPTCHA) salah atau sudah kedaluwarsa",
+			"error":   "Jawaban verifikasi keamanan (CAPTCHA) salah atau sudah kedaluwarsa",
 		})
 		return
 	}
