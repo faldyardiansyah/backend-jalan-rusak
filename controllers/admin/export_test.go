@@ -410,7 +410,7 @@ func TestFormatLaporanExportRow_Consistency(t *testing.T) {
 	lap.Judul = "=SUM(1,2)"
 	lap.Deskripsi = "Jalan berlubang & retak"
 	lap.TipeKerusakan = "Retak Buaya"
-	lap.Severity = "berat"
+	lap.Severity = severityPtr("berat")
 	lap.Status = "proses"
 	lap.JenisJalan = "desa"
 	lap.Latitude = -6.345678
@@ -574,7 +574,7 @@ func TestGenerateLaporanPDF_Validity(t *testing.T) {
 		item.Judul = fmt.Sprintf("Laporan Kerusakan Lubang Aspal Panjang Sekali di Ruas Jalan RT 0%d", i)
 		item.Deskripsi = "Deskripsi kerusakan jalan"
 		item.TipeKerusakan = "Lubang"
-		item.Severity = "berat"
+		item.Severity = severityPtr("berat")
 		item.Status = "proses"
 		item.JenisJalan = "desa"
 		item.AIModel = "YOLOv11"

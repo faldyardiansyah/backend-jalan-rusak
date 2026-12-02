@@ -57,7 +57,7 @@ func TestRiwayatStatus_TransactionalRecording(t *testing.T) {
 		ImageURL:      "https://example.com/foto.jpg",
 		TipeKerusakan: "Lubang",
 		Status:        "menunggu",
-		Severity:      "sedang",
+		Severity:      severityPtr("sedang"),
 	}
 	config.DB.Create(&laporan)
 

@@ -1,7 +1,6 @@
 package utils
 
 import (
-	"os"
 	"testing"
 	"time"
 
@@ -103,20 +102,13 @@ func TestValidateToken_Empty(t *testing.T) {
 }
 
 func TestGenerateToken_MissingSecret(t *testing.T) {
-	// Temporarily clear environment
-	origSecret := os.Getenv("JWT_SECRET")
-	origSecretKey := os.Getenv("JWT_SECRET_KEY")
-	defer func() {
-		os.Setenv("JWT_SECRET", origSecret)
-		os.Setenv("JWT_SECRET_KEY", origSecretKey)
-	}()
+	t.Setenv("JWT_SECRET", "")
+	t.Setenv("JWT_SECRET_KEY", "legacy-test-fixture")
 
-	os.Unsetenv("JWT_SECRET")
-	os.Unsetenv("JWT_SECRET_KEY")
-
-	// We test getJWTSecret directly when env is empty
-	sec, err := getJWTSecret()
-	if err == nil && len(sec) == 0 {
-		t.Fatal("expected getJWTSecret to return error when no env is set, but succeeded with empty secret")
+	if err := ValidateJWTConfig(); err == nil {
+		t.Fatal("startup accepted the legacy environment variable without JWT_SECRET")
+	}
+	if _, err := GenerateToken(1, "fixture@example.invalid", models.RoleWarga, nil); err == nil {
+		t.Fatal("token generation accepted the legacy environment variable")
 	}
 }

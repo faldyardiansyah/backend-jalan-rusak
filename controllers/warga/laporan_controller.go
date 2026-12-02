@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"backend-jalan-rusak/config"
 	"backend-jalan-rusak/models"
@@ -21,25 +22,28 @@ var (
 )
 
 type LaporanResponse struct {
-	ID              uint     `json:"id"`
-	UserID          uint     `json:"user_id"`
-	Judul           string   `json:"judul"`
-	Deskripsi       string   `json:"deskripsi"`
-	Latitude        float64  `json:"latitude"`
-	Longitude       float64  `json:"longitude"`
-	ImageURL        string   `json:"image_url"`
-	TipeKerusakan   string   `json:"tipe_kerusakan"`
-	Status          string   `json:"status"`
-	Severity        string   `json:"severity"`
-	AIModel         string   `json:"ai_model,omitempty"`
-	AIConfidence    *float64 `json:"ai_confidence,omitempty"`
-	WaktuLaporan    string   `json:"waktu_laporan"`
-	FotoBukti       string   `json:"foto_bukti,omitempty"`
-	CatatanAdmin    string   `json:"catatan_admin,omitempty"`
-	WilayahID       uint     `json:"wilayah_id"`
-	WilayahNama     string   `json:"wilayah_nama"`
-	JenisJalan      string   `json:"jenis_jalan"`
-	KewenanganJalan string   `json:"kewenangan_jalan"`
+	ID                         uint       `json:"id"`
+	UserID                     uint       `json:"user_id"`
+	Judul                      string     `json:"judul"`
+	Deskripsi                  string     `json:"deskripsi"`
+	Latitude                   float64    `json:"latitude"`
+	Longitude                  float64    `json:"longitude"`
+	ImageURL                   string     `json:"image_url"`
+	TipeKerusakan              string     `json:"tipe_kerusakan"`
+	Status                     string     `json:"status"`
+	Severity                   *string    `json:"severity"`
+	SeverityVerificationStatus string     `json:"severity_verification_status"`
+	SeverityVerifiedBy         *uint      `json:"severity_verified_by"`
+	SeverityVerifiedAt         *time.Time `json:"severity_verified_at"`
+	SeverityLegacy             *string    `json:"severity_legacy"`
+	models.ReportAI
+	WaktuLaporan    string `json:"waktu_laporan"`
+	FotoBukti       string `json:"foto_bukti,omitempty"`
+	CatatanAdmin    string `json:"catatan_admin,omitempty"`
+	WilayahID       uint   `json:"wilayah_id"`
+	WilayahNama     string `json:"wilayah_nama"`
+	JenisJalan      string `json:"jenis_jalan"`
+	KewenanganJalan string `json:"kewenangan_jalan"`
 }
 
 func FormatLaporanToResponse(lap models.LaporanKerusakan) LaporanResponse {
@@ -55,31 +59,29 @@ func FormatLaporanToResponse(lap models.LaporanKerusakan) LaporanResponse {
 		kewenangan = "Pemerintah Pusat (Nasional RI / PUPR)"
 	}
 
-	sev := lap.Severity
-	if sev == "" {
-		sev = "belum_dinilai"
-	}
-
 	return LaporanResponse{
-		ID:              lap.ID,
-		UserID:          lap.UserID,
-		WilayahID:       lap.WilayahID,
-		WilayahNama:     lap.Wilayah.Nama,
-		JenisJalan:      lap.JenisJalan,
-		KewenanganJalan: kewenangan,
-		Judul:           lap.Judul,
-		Deskripsi:       lap.Deskripsi,
-		Latitude:        lap.Latitude,
-		Longitude:       lap.Longitude,
-		ImageURL:        lap.ImageURL,
-		TipeKerusakan:   lap.TipeKerusakan,
-		Status:          lap.Status,
-		Severity:        sev,
-		AIModel:         lap.AIModel,
-		AIConfidence:    lap.AIConfidence,
-		WaktuLaporan:    utils.FormatTanggalIndo(&lap.CreatedAt),
-		FotoBukti:       lap.FotoBukti,
-		CatatanAdmin:    lap.CatatanAdmin,
+		ID:                         lap.ID,
+		UserID:                     lap.UserID,
+		WilayahID:                  lap.WilayahID,
+		WilayahNama:                lap.Wilayah.Nama,
+		JenisJalan:                 lap.JenisJalan,
+		KewenanganJalan:            kewenangan,
+		Judul:                      lap.Judul,
+		Deskripsi:                  lap.Deskripsi,
+		Latitude:                   lap.Latitude,
+		Longitude:                  lap.Longitude,
+		ImageURL:                   lap.ImageURL,
+		TipeKerusakan:              lap.TipeKerusakan,
+		Status:                     lap.Status,
+		Severity:                   lap.Severity,
+		SeverityVerificationStatus: lap.SeverityVerificationStatus,
+		SeverityVerifiedBy:         lap.SeverityVerifiedBy,
+		SeverityVerifiedAt:         lap.SeverityVerifiedAt,
+		SeverityLegacy:             lap.SeverityLegacy,
+		ReportAI:                   lap.ReportAI,
+		WaktuLaporan:               utils.FormatTanggalIndo(&lap.CreatedAt),
+		FotoBukti:                  lap.FotoBukti,
+		CatatanAdmin:               lap.CatatanAdmin,
 	}
 }
 
@@ -188,6 +190,12 @@ func CreateLaporan(c *gin.Context) {
 		return
 	}
 
+	ai, err := parseReportAI(c.PostForm)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": err.Error()})
+		return
+	}
+
 	if config.DB == nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"status":  "error",
@@ -251,44 +259,19 @@ func CreateLaporan(c *gin.Context) {
 		return
 	}
 
-	var aiConfidence *float64
-	if confStr := strings.TrimSpace(c.PostForm("ai_confidence")); confStr != "" {
-		if confVal, err := strconv.ParseFloat(confStr, 64); err == nil && !math.IsNaN(confVal) && !math.IsInf(confVal, 0) {
-			if confVal >= 0 && confVal <= 1.0 {
-				aiConfidence = &confVal
-			}
-		}
-	}
-
-	// Estimasi severity otomatis hanya diterima jika AI confidence >= 85%
-	// dan nilainya valid; selain itu tetap 'belum_dinilai' untuk dicek admin.
-	severity := "belum_dinilai"
-	if aiConfidence != nil && *aiConfidence >= 0.85 {
-		switch strings.ToLower(strings.TrimSpace(c.PostForm("severity"))) {
-		case "ringan", "sedang", "berat":
-			severity = strings.ToLower(strings.TrimSpace(c.PostForm("severity")))
-		}
-	}
-
-	aiModel := strings.TrimSpace(c.PostForm("ai_model"))
-	if len(aiModel) > 100 {
-		aiModel = aiModel[:100]
-	}
-
 	laporan := models.LaporanKerusakan{
-		UserID:        userID,
-		Judul:         judul,
-		JenisJalan:    jenisJalan,
-		WilayahID:     wilayahID,
-		Deskripsi:     deskripsi,
-		Latitude:      lat,
-		Longitude:     lng,
-		ImageURL:      imageURL,
-		TipeKerusakan: tipeKerusakan,
-		Severity:      severity,
-		AIModel:       aiModel,
-		AIConfidence:  aiConfidence,
-		Status:        "menunggu",
+		UserID:                     userID,
+		Judul:                      judul,
+		JenisJalan:                 jenisJalan,
+		WilayahID:                  wilayahID,
+		Deskripsi:                  deskripsi,
+		Latitude:                   lat,
+		Longitude:                  lng,
+		ImageURL:                   imageURL,
+		TipeKerusakan:              tipeKerusakan,
+		SeverityVerificationStatus: models.SeverityPending,
+		ReportAI:                   ai,
+		Status:                     "menunggu",
 	}
 
 	if err := config.DB.Create(&laporan).Error; err != nil {
@@ -601,6 +584,11 @@ func GetAllLaporanPeta(c *gin.Context) {
 		if !utils.IsValidCoordinate(lap.Latitude, lap.Longitude) {
 			continue
 		}
+		// Map results can include reports from other citizens.
+		lap.ReportAI = models.ReportAI{AIModel: lap.AIModel, AIConfidence: lap.AIConfidence}
+		lap.SeverityVerifiedBy = nil
+		lap.SeverityVerifiedAt = nil
+		lap.SeverityLegacy = nil
 		responseData = append(responseData, FormatLaporanToResponse(lap))
 	}
 

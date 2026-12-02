@@ -36,6 +36,7 @@ func SetupRoutes(r *gin.Engine) {
 			warga.GET("/laporan/:id/chat", controllers.GetChatByLaporanID)
 			warga.POST("/laporan/:id/chat", controllers.SendPesanWarga)
 			warga.GET("/cek-jalan", wargaController.CekJalan)
+			warga.POST("/ai/analyze", wargaController.AnalyzeRoadDamage)
 		}
 
 		admin := api.Group("/admin")
@@ -54,6 +55,7 @@ func SetupRoutes(r *gin.Engine) {
 			admin.GET("/laporan/:id/riwayat-status", adminController.GetRiwayatStatusLaporan)
 			admin.PUT("/laporan/:id/status", adminController.UpdateStatusLaporan)
 			admin.PUT("/laporan/:id/severity", adminController.UpdateSeverityLaporan)
+			admin.GET("/laporan/:id/severity-history", adminController.GetRiwayatPenilaianSeverity)
 			admin.GET("/map/laporan", adminController.GetMapLaporan)
 			admin.GET("/chat", controllers.GetAdminInbox)
 			admin.GET("/laporan/:id/chat", controllers.GetChatByLaporanID)

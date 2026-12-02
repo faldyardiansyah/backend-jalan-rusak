@@ -509,7 +509,8 @@ func GetAdminInbox(c *gin.Context) {
 		return
 	}
 
-	query := config.DB.Table("riwayat_chat").
+	db := config.DB.WithContext(c.Request.Context())
+	query := db.Table("riwayat_chat").
 		Joins("JOIN laporan_kerusakan ON laporan_kerusakan.id = riwayat_chat.laporan_kerusakan_id").
 		Where("riwayat_chat.deleted_at IS NULL").
 		Where("laporan_kerusakan.deleted_at IS NULL")
@@ -517,7 +518,7 @@ func GetAdminInbox(c *gin.Context) {
 	switch roleStr {
 	case string(models.RoleAdminPemdes):
 		var adminUser models.User
-		if err := config.DB.First(&adminUser, userID).Error; err != nil {
+		if err := db.First(&adminUser, userID).Error; err != nil {
 			c.JSON(http.StatusNotFound, gin.H{
 				"status":  "error",
 				"message": "Data admin tidak ditemukan",
@@ -547,8 +548,39 @@ func GetAdminInbox(c *gin.Context) {
 		return
 	}
 
-	var reportIDs []uint
-	if err := query.Distinct("riwayat_chat.laporan_kerusakan_id").Pluck("riwayat_chat.laporan_kerusakan_id", &reportIDs).Error; err != nil {
+	// Keep aggregation in the database instead of loading every message in the inbox.
+	chatSummary := query.Select(`
+		riwayat_chat.laporan_kerusakan_id,
+		COUNT(*) AS total_pesan,
+		MAX(CASE WHEN LENGTH(riwayat_chat.balasan) > 0 OR LENGTH(riwayat_chat.lampiran_balasan_url) > 0
+			THEN 0 ELSE 1 END) AS menunggu_balasan_admin`).
+		Group("riwayat_chat.laporan_kerusakan_id")
+	latestChat := db.Table("riwayat_chat").Select("id").
+		Where("laporan_kerusakan_id = laporan_kerusakan.id AND deleted_at IS NULL").
+		Order("created_at DESC, id DESC").Limit(1)
+
+	var rows []struct {
+		AdminInboxItem
+		Pesan              string
+		CreatedAt          *time.Time
+		Balasan            *string
+		DibalasAt          *time.Time
+		LampiranBalasanURL *string
+	}
+	if err := db.Table("laporan_kerusakan").
+		Select(`laporan_kerusakan.id AS laporan_id, laporan_kerusakan.judul AS judul_laporan,
+			laporan_kerusakan.jenis_jalan, laporan_kerusakan.status AS status_laporan,
+			laporan_kerusakan.wilayah_id, COALESCE(wilayah.nama, '') AS nama_wilayah,
+			laporan_kerusakan.user_id, COALESCE(user.name, '') AS nama_warga,
+			COALESCE(user.profile_photo, '') AS profile_photo,
+			chat_summary.total_pesan, chat_summary.menunggu_balasan_admin,
+			last_chat.pesan, last_chat.created_at, last_chat.balasan,
+			last_chat.dibalas_at, last_chat.lampiran_balasan_url`).
+		Joins("JOIN (?) AS chat_summary ON chat_summary.laporan_kerusakan_id = laporan_kerusakan.id", chatSummary).
+		Joins("JOIN riwayat_chat AS last_chat ON last_chat.id = (?)", latestChat).
+		Joins("LEFT JOIN user ON user.id = laporan_kerusakan.user_id AND user.deleted_at IS NULL").
+		Joins("LEFT JOIN wilayah ON wilayah.id = laporan_kerusakan.wilayah_id AND wilayah.deleted_at IS NULL").
+		Order("laporan_kerusakan.id ASC").Scan(&rows).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"status":  "error",
 			"message": "Gagal mengambil daftar percakapan",
@@ -556,93 +588,24 @@ func GetAdminInbox(c *gin.Context) {
 		return
 	}
 
-	inboxList := make([]AdminInboxItem, 0)
-	if len(reportIDs) == 0 {
-		c.JSON(http.StatusOK, gin.H{
-			"status":  "success",
-			"message": "Daftar percakapan berhasil diambil",
-			"data":    inboxList,
-		})
-		return
-	}
-
-	var reports []models.LaporanKerusakan
-	if err := config.DB.Preload("User").Preload("Wilayah").Where("id IN ?", reportIDs).Find(&reports).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"status":  "error",
-			"message": "Gagal mengambil detail laporan percakapan",
-		})
-		return
-	}
-
-	var allChats []models.RiwayatChat
-	if err := config.DB.Where("laporan_kerusakan_id IN ? AND deleted_at IS NULL", reportIDs).Order("created_at ASC").Find(&allChats).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"status":  "error",
-			"message": "Gagal mengambil riwayat pesan",
-		})
-		return
-	}
-
-	chatsByReport := make(map[uint][]models.RiwayatChat)
-	for _, ch := range allChats {
-		chatsByReport[ch.LaporanKerusakanID] = append(chatsByReport[ch.LaporanKerusakanID], ch)
-	}
-
-	for _, rep := range reports {
-		repChats := chatsByReport[rep.ID]
-		if len(repChats) == 0 {
-			continue
-		}
-
-		totalPesan := len(repChats)
-		lastChat := repChats[totalPesan-1]
-
-		isiPesanTerakhir := lastChat.Pesan
-		waktuPesanTerakhir := utils.FormatTanggalIndo(&lastChat.CreatedAt)
-		hasBalasanText := lastChat.Balasan != nil && *lastChat.Balasan != ""
-		hasBalasanAttachment := lastChat.LampiranBalasanURL != nil && *lastChat.LampiranBalasanURL != ""
-
+	inboxList := make([]AdminInboxItem, 0, len(rows))
+	for _, row := range rows {
+		item := row.AdminInboxItem
+		item.IsiPesanTerakhir = row.Pesan
+		item.WaktuPesanTerakhir = utils.FormatTanggalIndo(row.CreatedAt)
+		hasBalasanText := row.Balasan != nil && *row.Balasan != ""
+		hasBalasanAttachment := row.LampiranBalasanURL != nil && *row.LampiranBalasanURL != ""
 		if hasBalasanText || hasBalasanAttachment {
-			if lastChat.DibalasAt != nil {
-				waktuPesanTerakhir = utils.FormatTanggalIndo(lastChat.DibalasAt)
+			if row.DibalasAt != nil {
+				item.WaktuPesanTerakhir = utils.FormatTanggalIndo(row.DibalasAt)
 			}
 			if hasBalasanText {
-				isiPesanTerakhir = *lastChat.Balasan
+				item.IsiPesanTerakhir = *row.Balasan
 			} else {
-				isiPesanTerakhir = "📎 Lampiran gambar"
+				item.IsiPesanTerakhir = "📎 Lampiran gambar"
 			}
 		}
-
-		menungguBalasan := false
-		for _, ch := range repChats {
-			chatAnswered := (ch.Balasan != nil && *ch.Balasan != "") || (ch.LampiranBalasanURL != nil && *ch.LampiranBalasanURL != "")
-			if !chatAnswered {
-				menungguBalasan = true
-				break
-			}
-		}
-
-		namaWilayah := ""
-		if rep.Wilayah.Nama != "" {
-			namaWilayah = rep.Wilayah.Nama
-		}
-
-		inboxList = append(inboxList, AdminInboxItem{
-			LaporanID:            rep.ID,
-			JudulLaporan:         rep.Judul,
-			JenisJalan:           rep.JenisJalan,
-			StatusLaporan:        rep.Status,
-			WilayahID:            rep.WilayahID,
-			NamaWilayah:          namaWilayah,
-			UserID:               rep.UserID,
-			NamaWarga:            rep.User.Name,
-			ProfilePhoto:         rep.User.ProfilePhoto,
-			IsiPesanTerakhir:     isiPesanTerakhir,
-			WaktuPesanTerakhir:   waktuPesanTerakhir,
-			MenungguBalasanAdmin: menungguBalasan,
-			TotalPesan:           totalPesan,
-		})
+		inboxList = append(inboxList, item)
 	}
 
 	c.JSON(http.StatusOK, gin.H{

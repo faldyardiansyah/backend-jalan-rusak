@@ -272,19 +272,19 @@ func TestAdminMapResponseContract_JSONFormat(t *testing.T) {
 
 	// Pastikan field MapPoint memiliki severity yang konsisten dan tidak memiliki field AI fiktif
 	samplePoint := MapPoint{
-		ID:            1,
-		Judul:         "Jalan Berlubang",
-		Latitude:      -6.3265,
-		Longitude:     108.3241,
-		Status:        "menunggu",
-		Severity:      "belum_dinilai",
-		TipeKerusakan: "lubang",
-		JenisJalan:    "kabupaten",
-		ImageURL:      "http://example.com/img.jpg",
-		FotoBukti:     "",
-		CatatanAdmin:  "",
-		Name:          "Warga Indramayu",
-		WilayahID:     1,
+		SeverityVerificationStatus: models.SeverityPending,
+		ID:                         1,
+		Judul:                      "Jalan Berlubang",
+		Latitude:                   -6.3265,
+		Longitude:                  108.3241,
+		Status:                     "menunggu",
+		TipeKerusakan:              "lubang",
+		JenisJalan:                 "kabupaten",
+		ImageURL:                   "http://example.com/img.jpg",
+		FotoBukti:                  "",
+		CatatanAdmin:               "",
+		Name:                       "Warga Indramayu",
+		WilayahID:                  1,
 	}
 
 	pb, err := json.Marshal(samplePoint)
@@ -293,8 +293,8 @@ func TestAdminMapResponseContract_JSONFormat(t *testing.T) {
 	}
 	pStr := string(pb)
 
-	if !strings.Contains(pStr, `"severity":"belum_dinilai"`) {
-		t.Errorf(`expected JSON to contain '"severity":"belum_dinilai"', got: %s`, pStr)
+	if !strings.Contains(pStr, `"severity":null`) || !strings.Contains(pStr, `"severity_verification_status":"pending"`) {
+		t.Errorf("expected pending severity in map point, got: %s", pStr)
 	}
 
 	// Pastikan tidak ada field AI fiktif (severity_score, confidence, priority, model_version)
