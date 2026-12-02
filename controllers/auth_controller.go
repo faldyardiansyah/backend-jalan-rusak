@@ -1,6 +1,11 @@
 package controllers
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -181,6 +186,173 @@ func Login(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"status":  "success",
 		"message": "Login berhasil",
+		"token":   token,
+		"user": gin.H{
+			"id":           user.ID,
+			"nama":         user.Name,
+			"email":        user.Email,
+			"role":         user.Role,
+			"wilayah_id":   user.WilayahID,
+			"profil_photo": user.ProfilePhoto,
+		},
+	})
+}
+
+type GoogleLoginInput struct {
+	IDToken string `json:"id_token" binding:"required"`
+}
+
+type googleTokenClaims struct {
+	Email         string `json:"email"`
+	EmailVerified any    `json:"email_verified"`
+	Name          string `json:"name"`
+	Picture       string `json:"picture"`
+	Sub           string `json:"sub"`
+	Error         string `json:"error"`
+	ErrorDesc     string `json:"error_description"`
+}
+
+func GoogleLogin(c *gin.Context) {
+	var input GoogleLoginInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"status":  "error",
+			"message": "Token Google wajib disertakan",
+			"error":   err.Error(),
+		})
+		return
+	}
+
+	if config.DB == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"status":  "error",
+			"message": "Koneksi database tidak tersedia",
+			"error":   "Koneksi database tidak tersedia",
+		})
+		return
+	}
+
+	tokenURL := fmt.Sprintf("https://oauth2.googleapis.com/tokeninfo?id_token=%s", input.IDToken)
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Get(tokenURL)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{
+			"status":  "error",
+			"message": "Gagal menghubungi server verifikasi Google",
+			"error":   err.Error(),
+		})
+		return
+	}
+	defer resp.Body.Close()
+
+	bodyBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"status":  "error",
+			"message": "Gagal membaca respons verifikasi Google",
+		})
+		return
+	}
+
+	var claims googleTokenClaims
+	if err := json.Unmarshal(bodyBytes, &claims); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"status":  "error",
+			"message": "Format respons verifikasi Google tidak valid",
+		})
+		return
+	}
+
+	if resp.StatusCode != http.StatusOK || claims.Error != "" || claims.Email == "" {
+		errMsg := claims.ErrorDesc
+		if errMsg == "" {
+			errMsg = claims.Error
+		}
+		if errMsg == "" {
+			errMsg = "Token Google tidak valid atau telah kedaluwarsa"
+		}
+		c.JSON(http.StatusUnauthorized, gin.H{
+			"status":  "error",
+			"message": errMsg,
+			"error":   errMsg,
+		})
+		return
+	}
+
+	email := strings.ToLower(strings.TrimSpace(claims.Email))
+
+	var user models.User
+	err = config.DB.Where("email = ?", email).First(&user).Error
+
+	now := time.Now()
+	if err != nil {
+		// User belum ada -> Registrasi otomatis sebagai Warga
+		randomBytes := make([]byte, 16)
+		rand.Read(randomBytes)
+		randomPassword, err := bcrypt.GenerateFromPassword([]byte(hex.EncodeToString(randomBytes)), bcrypt.DefaultCost)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{
+				"status":  "error",
+				"message": "Gagal membuat kredensial akun",
+			})
+			return
+		}
+
+		displayName := strings.TrimSpace(claims.Name)
+		if displayName == "" {
+			displayName = strings.Split(email, "@")[0]
+		}
+
+		user = models.User{
+			Name:              displayName,
+			Email:             email,
+			Password:          string(randomPassword),
+			Role:              models.RoleWarga,
+			ProfilePhoto:      claims.Picture,
+			TokenVersion:      1,
+			PasswordChangedAt: &now,
+			LastLoginAt:       &now,
+		}
+
+		if err := config.DB.Create(&user).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{
+				"status":  "error",
+				"message": "Gagal mendaftarkan akun dari Google",
+				"error":   err.Error(),
+			})
+			return
+		}
+	} else {
+		// User sudah ada -> Update last login dan profile photo jika belum ada
+		updates := map[string]interface{}{
+			"last_login_at": &now,
+		}
+		if user.ProfilePhoto == "" && claims.Picture != "" {
+			updates["profile_photo"] = claims.Picture
+			user.ProfilePhoto = claims.Picture
+		}
+		config.DB.Model(&models.User{}).Where("id = ?", user.ID).Updates(updates)
+		user.LastLoginAt = &now
+	}
+
+	if user.TokenVersion == 0 {
+		user.TokenVersion = 1
+		config.DB.Model(&models.User{}).Where("id = ?", user.ID).Update("token_version", 1)
+	}
+
+	token, err := utils.GenerateToken(user.ID, user.Email, user.Role, user.WilayahID, user.TokenVersion)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"status":  "error",
+			"message": "Gagal membuat sesi login",
+			"error":   err.Error(),
+		})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"status":  "success",
+		"message": "Login Google berhasil",
 		"token":   token,
 		"user": gin.H{
 			"id":           user.ID,
