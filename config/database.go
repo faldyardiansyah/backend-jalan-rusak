@@ -3,14 +3,15 @@ package config
 import (
 	"fmt"
 	"log"
+	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"backend-jalan-rusak/models"
 	"backend-jalan-rusak/seeders"
 
 	"github.com/cloudinary/cloudinary-go/v2"
-	"github.com/joho/godotenv"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	// buat hapus huruf s di database tablenya
@@ -21,11 +22,6 @@ var DB *gorm.DB
 var Cld *cloudinary.Cloudinary
 
 func ConnectDatabase(){
-	err := godotenv.Load()
-	if err != nil {
-		log.Println("Peringatan: file .env tidak di temukan, menggunakan env system yang default")
-	}
-
 	dbUser := os.Getenv("DB_USER")
 	dbPass := os.Getenv("DB_PASS")
 	dbHost := os.Getenv("DB_HOST")
@@ -37,6 +33,7 @@ func ConnectDatabase(){
 	)
 
 	// buat membuka koneksi database gunain grom
+	var err error
 	DB, err = gorm.Open(mysql.Open(dsn), &gorm.Config{
 		// buat hapus huruf s
 		NamingStrategy: schema.NamingStrategy{
@@ -53,6 +50,19 @@ func ConnectDatabase(){
 		sqlDB.SetConnMaxLifetime(time.Hour)
 	}
 
+	if DB.Migrator().HasTable(&models.LaporanKerusakan{}) {
+		var readyColumns int64
+		err := DB.Raw(`SELECT COUNT(*) FROM information_schema.columns
+			WHERE table_schema = DATABASE() AND table_name = 'laporan_kerusakan'
+			AND ((column_name = 'severity' AND is_nullable = 'YES'
+				AND (column_default IS NULL OR UPPER(column_default) = 'NULL'))
+				OR (column_name = 'severity_verification_status' AND is_nullable = 'NO'))`).
+			Scan(&readyColumns).Error
+		if err != nil || readyColumns != 2 || !DB.Migrator().HasTable(&models.RiwayatPenilaianSeverity{}) {
+			log.Fatal("Skema verifikasi keparahan belum siap. Terapkan migrasi SQL Phase 02A sebelum menjalankan Backend.")
+		}
+	}
+
 	// Konfigurasi AutoMigrate opt-in untuk keamanan database development dan production
 	if os.Getenv("APP_ENV") == "production" {
 		log.Println("Database: Mode production terdeteksi, AutoMigrate dinonaktifkan demi integritas skema (fail-closed)")
@@ -66,6 +76,7 @@ func ConnectDatabase(){
 			&models.Notifikasi{},
 			&models.UserPreference{},
 			&models.RiwayatStatusLaporan{},
+			&models.RiwayatPenilaianSeverity{},
 		)
 		if err != nil {
 			log.Fatalf("Gagal melakukan migrasi ke database: %v", err)
@@ -92,19 +103,29 @@ func ConnectDatabase(){
 	log.Println("Berhasil terhubung ke database MySQL")
 }
 
-func InitCloudinary(){
-	var err error
+func InitCloudinary() {
 	cldURL := os.Getenv("CLOUDINARY_URL")
-	if cldURL == "" {
-		log.Fatal("CLOUDINARY_URL ga bisa konek")
+	parsed, err := url.Parse(cldURL)
+	if err != nil || parsed.Scheme != "cloudinary" || parsed.User == nil ||
+		!cloudinaryName.MatchString(parsed.Host) || (parsed.Path != "" && parsed.Path != "/") ||
+		parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
+		log.Fatal("CLOUDINARY_URL tidak valid atau belum dikonfigurasi")
 	}
 
-	Cld, err = cloudinary.NewFromURL(cldURL)
+	apiKey := parsed.User.Username()
+	apiSecret, _ := parsed.User.Password()
+	if strings.TrimSpace(apiKey) == "" || strings.TrimSpace(apiSecret) == "" ||
+		parsed.Host != os.Getenv("CLOUDINARY_CLOUD_NAME") ||
+		apiKey != os.Getenv("CLOUDINARY_API_KEY") || apiSecret != os.Getenv("CLOUDINARY_API_SECRET") {
+		log.Fatal("Konfigurasi Cloudinary untuk startup, upload, dan penghapusan harus cocok")
+	}
+
+	Cld, err = newCloudinaryClient(parsed.Host, apiKey, apiSecret)
 	if err != nil {
-		log.Fatalf("Gagal terhubung ke cloudinary: %v", err)
+		log.Fatal("Gagal menginisialisasi konfigurasi Cloudinary")
 	}
 
-	log.Println("Berhasil terhubung ke cloudinary")
+	log.Println("Konfigurasi Cloudinary siap")
 }
 
 // GetTestDBName returns the configured test database name (default: "db_jalan_rusak_test").
@@ -191,10 +212,13 @@ func EnsureTestDB() (*gorm.DB, error) {
 		&models.User{},
 		&models.LaporanKerusakan{},
 		&models.RiwayatChat{},
+		&models.RiwayatChatBalasan{},
+		&models.AdminPUChatWilayah{},
 		&models.Wilayah{},
 		&models.Notifikasi{},
 		&models.UserPreference{},
 		&models.RiwayatStatusLaporan{},
+		&models.RiwayatPenilaianSeverity{},
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to auto-migrate test database '%s': %w", testDB, err)

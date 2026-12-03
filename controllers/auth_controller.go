@@ -209,6 +209,7 @@ func UpdateProfilePhoto(c *gin.Context) {
 		return
 	}
 
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2*1024*1024+128*1024)
 	fileHeader, err := c.FormFile("foto")
 	if err != nil {
 		fileHeader, err = c.FormFile("avatar")
@@ -242,39 +243,8 @@ func UpdateProfilePhoto(c *gin.Context) {
 		return
 	}
 
-	oldPhoto := ""
-	if user.AvatarURL != nil && *user.AvatarURL != "" {
-		oldPhoto = *user.AvatarURL
-	} else if user.ProfilePhoto != "" {
-		oldPhoto = user.ProfilePhoto
-	}
-
-	imageURL, err := AvatarUploader(fileHeader)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"status":  "error",
-			"error":   "Gagal upload foto",
-			"message": "Gagal upload foto",
-		})
+	if !replaceAvatar(c, &user, fileHeader) {
 		return
-	}
-
-	user.ProfilePhoto = imageURL
-	user.AvatarURL = &imageURL
-	if err := config.DB.Save(&user).Error; err != nil {
-		_ = AvatarDeleter(imageURL)
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"status":  "error",
-			"error":   "Gagal menyimpan foto",
-			"message": "Gagal menyimpan foto",
-		})
-		return
-	}
-
-	if oldPhoto != "" && oldPhoto != imageURL {
-		go func(urlToDelete string) {
-			_ = AvatarDeleter(urlToDelete)
-		}(oldPhoto)
 	}
 
 	c.JSON(http.StatusOK, gin.H{

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -321,6 +322,49 @@ func TestBE13_DBErrorSafety(t *testing.T) {
 	}
 }
 
+func registrationBodyWithCaptcha(t *testing.T, router http.Handler) string {
+	t.Helper()
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/captcha", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 for CAPTCHA fixture, got %d", w.Code)
+	}
+
+	var captcha struct {
+		Data struct {
+			ID       string `json:"captcha_id"`
+			Question string `json:"question"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &captcha); err != nil || captcha.Data.ID == "" {
+		t.Fatalf("invalid CAPTCHA fixture response: %v", err)
+	}
+
+	var a, b int
+	var op string
+	if n, err := fmt.Sscanf(captcha.Data.Question, "%d %s %d = ?", &a, &op, &b); n != 3 || err != nil {
+		t.Fatalf("invalid CAPTCHA fixture question: %v", err)
+	}
+	var answer int
+	switch op {
+	case "+":
+		answer = a + b
+	case "-":
+		answer = a - b
+	default:
+		t.Fatalf("unexpected CAPTCHA operator %q", op)
+	}
+
+	body, err := json.Marshal(map[string]string{
+		"name": "A", "email": "a@b.com", "password": "secret",
+		"captcha_id": captcha.Data.ID, "captcha_answer": strconv.Itoa(answer),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
 // 8. Nil Safety: No Panics When DB is Nil
 func TestBE13_NilSafety(t *testing.T) {
 	r := setupBE13Router()
@@ -339,7 +383,7 @@ func TestBE13_NilSafety(t *testing.T) {
 		token  string
 		body   string
 	}{
-		{"Register", http.MethodPost, "/api/register", "", `{"name":"A","email":"a@b.com","password":"secret"}`},
+		{"Register", http.MethodPost, "/api/register", "", registrationBodyWithCaptcha(t, r)},
 		{"Login", http.MethodPost, "/api/login", "", `{"email":"a@b.com","password":"secret"}`},
 		{"WargaPeta", http.MethodGet, "/api/warga/laporan/peta", wargaToken, ""},
 		{"WargaRiwayat", http.MethodGet, "/api/warga/laporan/riwayat", wargaToken, ""},
@@ -378,6 +422,9 @@ func TestBE13_NilSafety(t *testing.T) {
 			// Graceful error response (500), never panic or 200
 			if w.Code != http.StatusInternalServerError {
 				t.Errorf("[%s] expected 500 Internal Server Error when DB is nil, got %d: %s", ep.name, w.Code, w.Body.String())
+			}
+			if ep.name == "Register" && !strings.Contains(w.Body.String(), "Koneksi database tidak tersedia") {
+				t.Errorf("expected Register to report unavailable database, got %s", w.Body.String())
 			}
 		})
 	}

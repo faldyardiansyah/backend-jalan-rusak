@@ -5,7 +5,22 @@ import (
 
 	"backend-jalan-rusak/config"
 	"backend-jalan-rusak/models"
+
+	"gorm.io/gorm"
 )
+
+// ScopeAdminPUChat applies the database-backed assignment to inbox and
+// single-report operations. The query must include laporan_kerusakan.
+func ScopeAdminPUChat(query *gorm.DB, adminID uint) *gorm.DB {
+	return query.Where("laporan_kerusakan.jenis_jalan = ?", "kabupaten").
+		Where(`EXISTS (
+			SELECT 1 FROM admin_pu_chat_wilayah AS grant_row
+			JOIN user AS actor ON actor.id = grant_row.admin_id AND actor.deleted_at IS NULL
+			JOIN wilayah AS region ON region.id = grant_row.wilayah_id AND region.deleted_at IS NULL
+			WHERE grant_row.admin_id = ? AND actor.role = ?
+				AND grant_row.wilayah_id = laporan_kerusakan.wilayah_id
+		)`, adminID, models.RoleAdminPu)
+}
 
 // CekAksesLaporan memvalidasi apakah role dan user tertentu berhak mengakses laporan kerusakan
 func CekAksesLaporan(role string, userID uint, laporan models.LaporanKerusakan) bool {
@@ -35,12 +50,14 @@ func CekAksesLaporan(role string, userID uint, laporan models.LaporanKerusakan) 
 		return admin.WilayahID != nil && *admin.WilayahID > 0 && laporan.WilayahID > 0 && *admin.WilayahID == laporan.WilayahID
 
 	case string(models.RoleAdminPu):
-		// Jalan kabupaten, provinsi, dan nasional (karena studi kasus terfokus di Kabupaten Indramayu
-		// dan jalan provinsi/nasional di wilayah kab ditampung oleh Admin PU & Superadmin)
-		if jenisJalan != "kabupaten" && jenisJalan != "provinsi" && jenisJalan != "nasional" {
+		if jenisJalan != "kabupaten" || config.DB == nil {
 			return false
 		}
-		return true
+		var scopedReport models.LaporanKerusakan
+		return ScopeAdminPUChat(config.DB.Model(&models.LaporanKerusakan{}), userID).
+			Select("laporan_kerusakan.id").
+			Where("laporan_kerusakan.id = ?", laporan.ID).
+			Take(&scopedReport).Error == nil
 
 	case string(models.RoleSuperAdmin):
 		return true

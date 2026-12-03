@@ -14,21 +14,22 @@ import (
 )
 
 type MapPoint struct {
-	ID            uint      `json:"id"`
-	Judul         string    `json:"judul"`
-	Latitude      float64   `json:"latitude"`
-	Longitude     float64   `json:"longitude"`
-	Status        string    `json:"status"`
-	Severity      string    `json:"severity"`
-	TipeKerusakan string    `json:"tipe_kerusakan"`
-	JenisJalan    string    `json:"jenis_jalan"`
-	ImageURL      string    `json:"image_url"`
-	FotoBukti     string    `json:"foto_bukti"`
-	CatatanAdmin  string    `json:"catatan_admin"`
-	Name          string    `json:"name"`
-	WilayahID     uint      `json:"wilayah_id"`
-	WilayahNama   string    `json:"wilayah_nama"`
-	CreatedAt     time.Time `json:"created_at"`
+	ID                         uint      `json:"id"`
+	Judul                      string    `json:"judul"`
+	Latitude                   float64   `json:"latitude"`
+	Longitude                  float64   `json:"longitude"`
+	Status                     string    `json:"status"`
+	Severity                   *string   `json:"severity"`
+	SeverityVerificationStatus string    `json:"severity_verification_status"`
+	TipeKerusakan              string    `json:"tipe_kerusakan"`
+	JenisJalan                 string    `json:"jenis_jalan"`
+	ImageURL                   string    `json:"image_url"`
+	FotoBukti                  string    `json:"foto_bukti"`
+	CatatanAdmin               string    `json:"catatan_admin"`
+	Name                       string    `json:"name"`
+	WilayahID                  uint      `json:"wilayah_id"`
+	WilayahNama                string    `json:"wilayah_nama"`
+	CreatedAt                  time.Time `json:"created_at"`
 }
 
 func GetMapLaporan(c *gin.Context) {
@@ -140,7 +141,8 @@ func GetMapLaporan(c *gin.Context) {
 			laporan_kerusakan.latitude,
 			laporan_kerusakan.longitude,
 			laporan_kerusakan.status,
-			COALESCE(NULLIF(laporan_kerusakan.severity, ''), 'belum_dinilai') as severity,
+			laporan_kerusakan.severity,
+			laporan_kerusakan.severity_verification_status,
 			laporan_kerusakan.tipe_kerusakan,
 			laporan_kerusakan.jenis_jalan,
 			laporan_kerusakan.image_url,
@@ -256,9 +258,6 @@ func GetMapLaporan(c *gin.Context) {
 	for _, p := range rawPoints {
 		if !utils.IsValidCoordinate(p.Latitude, p.Longitude) || (p.Latitude == 0 && p.Longitude == 0) {
 			continue
-		}
-		if p.Severity == "" {
-			p.Severity = "belum_dinilai"
 		}
 		validPoints = append(validPoints, p)
 	}

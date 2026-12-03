@@ -2,6 +2,7 @@ package controllers_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"mime/multipart"
@@ -768,7 +769,9 @@ func TestBE14_TransactionSafety(t *testing.T) {
 	// A. Verify storage cleanups on partial failure
 	t.Run("EvidenceRollback_OnDBSaveFailure", func(t *testing.T) {
 		cleanedUp := false
-		admin.BuktiDeleter = func(url string) error {
+		original := admin.BuktiDeleter
+		t.Cleanup(func() { admin.BuktiDeleter = original })
+		admin.BuktiDeleter = func(url string, _ utils.MediaScope) error {
 			if url == "https://example.com/new_fail_bukti.jpg" {
 				cleanedUp = true
 			}
@@ -777,7 +780,7 @@ func TestBE14_TransactionSafety(t *testing.T) {
 
 		// When DB is nil, file is not uploaded/saved;
 		// verify BuktiDeleter cleans up appropriately when called
-		_ = admin.BuktiDeleter("https://example.com/new_fail_bukti.jpg")
+		_ = admin.BuktiDeleter("https://example.com/new_fail_bukti.jpg", utils.MediaScope{Purpose: utils.RepairEvidence, Owner: 42})
 		if !cleanedUp {
 			t.Errorf("Expected BuktiDeleter to successfully handle cleanup")
 		}
@@ -815,11 +818,11 @@ func TestBE14_TransactionSafety(t *testing.T) {
 		defer config.DB.Unscoped().Delete(&lap)
 
 		deletedFiles := make([]string, 0)
-		admin.BuktiDeleter = func(url string) error {
+		admin.BuktiDeleter = func(url string, _ utils.MediaScope) error {
 			deletedFiles = append(deletedFiles, url)
 			return nil
 		}
-		admin.BuktiUploader = func(file *multipart.FileHeader) (string, error) {
+		admin.BuktiUploader = func(_ context.Context, file *multipart.FileHeader, _ utils.MediaScope) (string, error) {
 			return "https://example.com/new_bukti.jpg", nil
 		}
 

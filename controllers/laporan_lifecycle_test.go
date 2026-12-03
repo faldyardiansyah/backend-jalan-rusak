@@ -2,6 +2,7 @@ package controllers_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"mime/multipart"
@@ -14,10 +15,10 @@ import (
 
 	"backend-jalan-rusak/config"
 	adminController "backend-jalan-rusak/controllers/admin"
+	wargaController "backend-jalan-rusak/controllers/warga"
 	"backend-jalan-rusak/models"
 	"backend-jalan-rusak/routes"
 	"backend-jalan-rusak/utils"
-	wargaController "backend-jalan-rusak/controllers/warga"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -74,8 +75,8 @@ func TestLaporan_CreateMatrix(t *testing.T) {
 	defer config.DB.Unscoped().Delete(&wilayahAktif)
 
 	wilayahDeleted := models.Wilayah{
-		Nama: "Desa Terhapus BE5",
-		Tipe: "desa",
+		Nama:  "Desa Terhapus BE5",
+		Tipe:  "desa",
 		Model: gorm.Model{DeletedAt: gorm.DeletedAt{Time: time.Now(), Valid: true}},
 	}
 	config.DB.Create(&wilayahDeleted)
@@ -94,7 +95,7 @@ func TestLaporan_CreateMatrix(t *testing.T) {
 	validJPG := []byte("\xFF\xD8\xFF\xE0\x00\x10JFIF\x00\x01\x01\x01\x00`\x00`\x00\x00\xFF\xDB\x00C\x00")
 
 	origUploader := wargaController.LaporanUploader
-	wargaController.LaporanUploader = func(fh *multipart.FileHeader) (string, error) {
+	wargaController.LaporanUploader = func(_ context.Context, fh *multipart.FileHeader, _ utils.MediaScope) (string, error) {
 		return "https://mock.cloudinary/be5_foto.jpg", nil
 	}
 	defer func() { wargaController.LaporanUploader = origUploader }()
@@ -123,7 +124,7 @@ func TestLaporan_CreateMatrix(t *testing.T) {
 		}
 
 		var resp struct {
-			Status string                        `json:"status"`
+			Status string                          `json:"status"`
 			Data   wargaController.LaporanResponse `json:"data"`
 		}
 		_ = json.Unmarshal(w.Body.Bytes(), &resp)
@@ -569,7 +570,7 @@ func TestLaporan_StatusTransitionLifecycleMatrix(t *testing.T) {
 		}
 
 		origUploader := adminController.BuktiUploader
-		adminController.BuktiUploader = func(fh *multipart.FileHeader) (string, error) {
+		adminController.BuktiUploader = func(_ context.Context, fh *multipart.FileHeader, _ utils.MediaScope) (string, error) {
 			return "https://mock.cloudinary/bukti_lifecycle.jpg", nil
 		}
 		defer func() { adminController.BuktiUploader = origUploader }()

@@ -3,6 +3,7 @@ package utils
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/url"
@@ -35,9 +36,11 @@ var osmHTTPClient = &http.Client{
 	Timeout: 8 * time.Second,
 }
 
+const osmMaxResponseBytes = 1 << 20
+
 // ReverseGeocodeOSM tetap mempertahankan signature lama.
 // Nama wilayah dicari melalui Nominatim, sedangkan jenis jalan
-// diambil dari GeoJSON lokal.
+// diambil dari GeoJSON lokal dan tetap tersedia jika Nominatim gagal.
 
 func ReverseGeocodeOSM(
 	lat, lng float64,
@@ -69,7 +72,7 @@ func ReverseGeocodeOSM(
 		nil,
 	)
 	if reqErr != nil {
-		return namaWilayah, jenisJalan, nil
+		return "", jenisJalan, fmt.Errorf("gagal membuat permintaan Nominatim")
 	}
 
 	req.Header.Set(
@@ -79,17 +82,29 @@ func ReverseGeocodeOSM(
 
 	resp, requestErr := osmHTTPClient.Do(req)
 	if requestErr != nil {
-		return namaWilayah, jenisJalan, nil
+		// Pertahankan penyebab kegagalan tanpa menyertakan URL berisi koordinat.
+		if urlErr, ok := requestErr.(*url.Error); ok {
+			requestErr = urlErr.Err
+		}
+		return "", jenisJalan, fmt.Errorf("permintaan Nominatim gagal: %w", requestErr)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return namaWilayah, jenisJalan, nil
+		return "", jenisJalan, fmt.Errorf("Nominatim mengembalikan HTTP %d", resp.StatusCode)
+	}
+
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, osmMaxResponseBytes+1))
+	if readErr != nil {
+		return "", jenisJalan, fmt.Errorf("gagal membaca respons Nominatim: %w", readErr)
+	}
+	if len(body) > osmMaxResponseBytes {
+		return "", jenisJalan, fmt.Errorf("respons Nominatim melebihi batas ukuran")
 	}
 
 	var data osmResponse
-	if decodeErr := json.NewDecoder(resp.Body).Decode(&data); decodeErr != nil {
-		return namaWilayah, jenisJalan, nil
+	if decodeErr := json.Unmarshal(body, &data); decodeErr != nil {
+		return "", jenisJalan, fmt.Errorf("JSON Nominatim tidak valid: %w", decodeErr)
 	}
 
 	switch {

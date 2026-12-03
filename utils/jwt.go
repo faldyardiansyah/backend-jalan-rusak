@@ -3,12 +3,12 @@ package utils
 import (
 	"errors"
 	"os"
+	"strings"
 	"time"
 
 	"backend-jalan-rusak/models"
 
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/joho/godotenv"
 )
 
 type JWTClaim struct {
@@ -22,22 +22,17 @@ type JWTClaim struct {
 
 func getJWTSecret() ([]byte, error) {
 	secret := os.Getenv("JWT_SECRET")
-	if secret == "" {
-		secret = os.Getenv("JWT_SECRET_KEY")
-	}
-	if secret == "" {
-		_ = godotenv.Load()
-		secret = os.Getenv("JWT_SECRET")
-		if secret == "" {
-			secret = os.Getenv("JWT_SECRET_KEY")
-		}
-	}
-
-	if len(secret) == 0 {
+	if strings.TrimSpace(secret) == "" {
 		return nil, errors.New("JWT_SECRET environment variable is not configured")
 	}
 
 	return []byte(secret), nil
+}
+
+// ValidateJWTConfig checks the signing secret before the server starts.
+func ValidateJWTConfig() error {
+	_, err := getJWTSecret()
+	return err
 }
 
 func GenerateToken(

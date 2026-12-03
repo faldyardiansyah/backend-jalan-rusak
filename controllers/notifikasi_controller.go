@@ -8,6 +8,7 @@ import (
 
 	"backend-jalan-rusak/config"
 	"backend-jalan-rusak/models"
+	"backend-jalan-rusak/utils"
 
 	"github.com/gin-gonic/gin"
 )
@@ -324,11 +325,11 @@ func KirimNotifikasiChatWarga(laporan models.LaporanKerusakan) {
 		config.DB.
 			Where("role = ? AND wilayah_id = ?", models.RoleAdminPemdes, laporan.WilayahID).
 			Find(&adminTujuan)
-	case "kabupaten", "provinsi", "nasional":
-		// Jalan kabupaten, serta jalan provinsi & nasional ditampung oleh Admin PU dan Superadmin
+	case "kabupaten":
 		config.DB.
 			Where("role IN ?", []string{string(models.RoleAdminPu), string(models.RoleSuperAdmin)}).
 			Find(&adminTujuan)
+
 	default:
 		config.DB.
 			Where("role = ?", models.RoleSuperAdmin).
@@ -337,6 +338,9 @@ func KirimNotifikasiChatWarga(laporan models.LaporanKerusakan) {
 
 	laporanIDStr := strconv.FormatUint(uint64(laporan.ID), 10)
 	for _, admin := range adminTujuan {
+		if admin.Role == models.RoleAdminPu && !utils.CekAksesLaporan(string(admin.Role), admin.ID, laporan) {
+			continue
+		}
 		if admin.ID > 0 && admin.ID != laporan.UserID {
 			config.DB.Create(&models.Notifikasi{
 				UserID:    admin.ID,

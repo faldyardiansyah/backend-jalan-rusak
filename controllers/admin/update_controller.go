@@ -226,6 +226,7 @@ func UpdateStatusLaporan(c *gin.Context) {
 
 	// Upload foto bukti baru jika ada file yang diunggah
 	var newFotoBukti string
+	scope := utils.MediaScope{Purpose: utils.RepairEvidence, Owner: laporan.ID}
 	if errFile == nil {
 		if errVal := utils.ValidateImageFile(fileHeader); errVal != nil {
 			c.JSON(http.StatusBadRequest, gin.H{
@@ -236,9 +237,9 @@ func UpdateStatusLaporan(c *gin.Context) {
 			return
 		}
 
-		uploadedURL, errUpload := BuktiUploader(fileHeader)
+		uploadedURL, errUpload := BuktiUploader(c.Request.Context(), fileHeader, scope)
 		if errUpload != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{
+			c.JSON(utils.CloudinaryUploadStatus(errUpload), gin.H{
 				"status":  "error",
 				"message": "Gagal mengupload foto bukti",
 				"error":   "Gagal mengupload foto bukti",
@@ -250,41 +251,47 @@ func UpdateStatusLaporan(c *gin.Context) {
 
 	oldFotoBukti := laporan.FotoBukti
 
-	// Terapkan perubahan ke entitas laporan
+	// Persist only status workflow fields so concurrent severity decisions are preserved.
+	updates := map[string]any{"updated_at": time.Now()}
 	if statusLower != "" {
-		laporan.Status = statusLower
+		updates["status"] = statusLower
 	}
 
 	if ditugaskanKe != "" {
-		laporan.DitugaskanKe = ditugaskanKe
+		updates["ditugaskan_ke"] = ditugaskanKe
 	}
 
 	if catatanAdmin != "" {
-		laporan.CatatanAdmin = catatanAdmin
+		updates["catatan_admin"] = catatanAdmin
 	}
 
 	if newFotoBukti != "" {
-		laporan.FotoBukti = newFotoBukti
+		updates["foto_bukti"] = newFotoBukti
 	}
 
 	// Simpan perubahan ke database dalam transaksi atomik
 	tx := config.DB.Begin()
 	if tx.Error != nil {
 		if newFotoBukti != "" {
-			_ = BuktiDeleter(newFotoBukti)
+			_ = BuktiDeleter(newFotoBukti, scope)
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"status":  "error",
 			"message": "Gagal memulai transaksi database",
-			"error":   tx.Error.Error(),
+			"error":   "Gagal memulai transaksi database",
 		})
 		return
 	}
 
-	if err := tx.Save(&laporan).Error; err != nil {
+	update := tx.Model(&laporan)
+	if newFotoBukti != "" {
+		update = update.Where("COALESCE(foto_bukti, '') = ?", oldFotoBukti)
+	}
+	result := update.Updates(updates)
+	if result.Error != nil {
 		tx.Rollback()
 		if newFotoBukti != "" {
-			_ = BuktiDeleter(newFotoBukti)
+			_ = BuktiDeleter(newFotoBukti, scope)
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"status":  "error",
@@ -293,13 +300,19 @@ func UpdateStatusLaporan(c *gin.Context) {
 		})
 		return
 	}
+	if newFotoBukti != "" && result.RowsAffected != 1 {
+		tx.Rollback()
+		_ = BuktiDeleter(newFotoBukti, scope)
+		c.JSON(http.StatusConflict, gin.H{"status": "error", "message": "Foto bukti sudah berubah. Muat ulang laporan dan coba lagi"})
+		return
+	}
 
 	// Catat riwayat perubahan status HANYA ketika status benar-benar berubah
 	if statusChanged {
 		if !tx.Migrator().HasTable(&models.RiwayatStatusLaporan{}) {
 			tx.Rollback()
 			if newFotoBukti != "" {
-				_ = BuktiDeleter(newFotoBukti)
+				_ = BuktiDeleter(newFotoBukti, scope)
 			}
 			c.JSON(http.StatusServiceUnavailable, gin.H{
 				"status":  "error",
@@ -321,33 +334,30 @@ func UpdateStatusLaporan(c *gin.Context) {
 		if err := tx.Create(&riwayat).Error; err != nil {
 			tx.Rollback()
 			if newFotoBukti != "" {
-				_ = BuktiDeleter(newFotoBukti)
+				_ = BuktiDeleter(newFotoBukti, scope)
 			}
 			c.JSON(http.StatusInternalServerError, gin.H{
 				"status":  "error",
 				"message": "Gagal mencatat riwayat perubahan status",
-				"error":   err.Error(),
+				"error":   "Gagal mencatat riwayat perubahan status",
 			})
 			return
 		}
 	}
 
 	if err := tx.Commit().Error; err != nil {
-		tx.Rollback()
-		if newFotoBukti != "" {
-			_ = BuktiDeleter(newFotoBukti)
-		}
+		// A failed commit response does not prove the evidence was unlinked.
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"status":  "error",
 			"message": "Gagal menyelesaikan transaksi database",
-			"error":   err.Error(),
+			"error":   "Gagal menyelesaikan transaksi database",
 		})
 		return
 	}
 
 	// Hapus foto bukti lama hanya jika database save & commit berhasil
-	if newFotoBukti != "" && oldFotoBukti != "" {
-		_ = BuktiDeleter(oldFotoBukti)
+	if newFotoBukti != "" && oldFotoBukti != "" && newFotoBukti != oldFotoBukti {
+		_ = BuktiDeleter(oldFotoBukti, scope)
 	}
 
 	// Notifikasi otomatis ke warga jika status berubah
@@ -397,171 +407,6 @@ func UpdateStatusLaporan(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"status":  "success",
 		"message": "Laporan berhasil diperbarui",
-		"data":    laporan,
-	})
-}
-
-type UpdateSeverityReq struct {
-	Severity string `json:"severity" form:"severity"`
-}
-
-// UpdateSeverityLaporan menangani pembaruan tingkat keparahan resmi oleh admin berwenang.
-// Admin Pemdes: hanya jalan desa di wilayahnya.
-// Admin PU: hanya jalan kabupaten.
-// Superadmin: wewenang administratif global.
-func UpdateSeverityLaporan(c *gin.Context) {
-	idStr := c.Param("id")
-	id, errID := strconv.ParseUint(idStr, 10, 32)
-	if errID != nil || id == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"status":  "error",
-			"message": "ID laporan tidak valid",
-			"error":   "ID laporan tidak valid",
-		})
-		return
-	}
-
-	var req UpdateSeverityReq
-	if strings.Contains(c.ContentType(), "application/json") {
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{
-				"status":  "error",
-				"message": "Format JSON tidak valid: " + err.Error(),
-				"error":   "Format JSON tidak valid: " + err.Error(),
-			})
-			return
-		}
-	} else {
-		_ = c.ShouldBind(&req)
-	}
-
-	severity := strings.ToLower(strings.TrimSpace(req.Severity))
-	if severity == "" {
-		severity = strings.ToLower(strings.TrimSpace(c.PostForm("severity")))
-	}
-
-	switch severity {
-	case "ringan", "sedang", "berat", "belum_dinilai":
-		// valid
-	default:
-		c.JSON(http.StatusBadRequest, gin.H{
-			"status":  "error",
-			"message": "Kategori keparahan tidak valid. Gunakan 'belum_dinilai', 'ringan', 'sedang', atau 'berat'",
-			"error":   "Kategori keparahan tidak valid",
-		})
-		return
-	}
-
-	roleVal, existsRole := c.Get("role")
-	userIDVal, existsUserID := c.Get("user_id")
-	if !existsRole || !existsUserID {
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"status":  "error",
-			"message": "User tidak terautentikasi",
-			"error":   "User tidak terautentikasi",
-		})
-		return
-	}
-
-	var role models.UserRole
-	if rStrl, ok := roleVal.(string); ok {
-		role = models.UserRole(rStrl)
-	} else if rEnum, ok := roleVal.(models.UserRole); ok {
-		role = rEnum
-	}
-
-	var userID uint
-	switch v := userIDVal.(type) {
-	case uint:
-		userID = v
-	case float64:
-		userID = uint(v)
-	case int:
-		userID = uint(v)
-	}
-
-	if userID == 0 {
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"status":  "error",
-			"message": "User ID tidak valid",
-			"error":   "User ID tidak valid",
-		})
-		return
-	}
-
-	if config.DB == nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"status":  "error",
-			"message": "Koneksi database tidak tersedia",
-			"error":   "Koneksi database tidak tersedia",
-		})
-		return
-	}
-
-	var laporan models.LaporanKerusakan
-	if err := config.DB.Preload("User").Preload("Wilayah").Where("id = ? AND deleted_at IS NULL", id).First(&laporan).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{
-			"status":  "error",
-			"message": "Laporan tidak ditemukan",
-			"error":   "Laporan tidak ditemukan",
-		})
-		return
-	}
-
-	jenisJalanLower := strings.ToLower(laporan.JenisJalan)
-
-	if role != models.RoleAdminPemdes && role != models.RoleAdminPu && role != models.RoleSuperAdmin {
-		c.JSON(http.StatusForbidden, gin.H{
-			"status":  "error",
-			"message": "Akses tidak diizinkan",
-			"error":   "Akses tidak diizinkan",
-		})
-		return
-	}
-
-	if role == models.RoleAdminPemdes {
-		var adminUser models.User
-		if err := config.DB.First(&adminUser, userID).Error; err != nil {
-			c.JSON(http.StatusNotFound, gin.H{
-				"status":  "error",
-				"message": "Data admin tidak ditemukan",
-				"error":   "Data admin tidak ditemukan",
-			})
-			return
-		}
-
-		if adminUser.WilayahID == nil || *adminUser.WilayahID == 0 || laporan.WilayahID != *adminUser.WilayahID || jenisJalanLower != "desa" {
-			c.JSON(http.StatusForbidden, gin.H{
-				"status":  "error",
-				"message": "Anda tidak memiliki akses untuk mengubah tingkat keparahan laporan ini",
-				"error":   "Anda tidak memiliki akses untuk mengubah tingkat keparahan laporan ini",
-			})
-			return
-		}
-	}
-
-	if role == models.RoleAdminPu && jenisJalanLower != "kabupaten" {
-		c.JSON(http.StatusForbidden, gin.H{
-			"status":  "error",
-			"message": "Anda tidak memiliki akses untuk mengubah tingkat keparahan laporan ini",
-			"error":   "Anda tidak memiliki akses untuk mengubah tingkat keparahan laporan ini",
-		})
-		return
-	}
-
-	laporan.Severity = severity
-	if err := config.DB.Save(&laporan).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"status":  "error",
-			"message": "Gagal menyimpan tingkat keparahan laporan",
-			"error":   err.Error(),
-		})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"status":  "success",
-		"message": "Tingkat keparahan laporan berhasil diperbarui",
 		"data":    laporan,
 	})
 }

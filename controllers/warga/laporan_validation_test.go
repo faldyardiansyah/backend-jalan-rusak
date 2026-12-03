@@ -2,6 +2,7 @@ package warga
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -216,7 +217,7 @@ func TestCreateLaporan_FileValidation(t *testing.T) {
 	t.Run("Missing foto field rejected with 400", func(t *testing.T) {
 		uploaderCalled := false
 		origUploader := LaporanUploader
-		LaporanUploader = func(fh *multipart.FileHeader) (string, error) {
+		LaporanUploader = func(_ context.Context, fh *multipart.FileHeader, _ utils.MediaScope) (string, error) {
 			uploaderCalled = true
 			return "https://mock.cloudinary/img.jpg", nil
 		}
@@ -243,7 +244,7 @@ func TestCreateLaporan_FileValidation(t *testing.T) {
 	t.Run("Oversized foto (>5MB) rejected with 400 and uploader NOT called", func(t *testing.T) {
 		uploaderCalled := false
 		origUploader := LaporanUploader
-		LaporanUploader = func(fh *multipart.FileHeader) (string, error) {
+		LaporanUploader = func(_ context.Context, fh *multipart.FileHeader, _ utils.MediaScope) (string, error) {
 			uploaderCalled = true
 			return "https://mock.cloudinary/img.jpg", nil
 		}
@@ -272,7 +273,7 @@ func TestCreateLaporan_FileValidation(t *testing.T) {
 	t.Run("Disallowed extension (.pdf) rejected with 400 and uploader NOT called", func(t *testing.T) {
 		uploaderCalled := false
 		origUploader := LaporanUploader
-		LaporanUploader = func(fh *multipart.FileHeader) (string, error) {
+		LaporanUploader = func(_ context.Context, fh *multipart.FileHeader, _ utils.MediaScope) (string, error) {
 			uploaderCalled = true
 			return "https://mock.cloudinary/img.jpg", nil
 		}
@@ -299,7 +300,7 @@ func TestCreateLaporan_FileValidation(t *testing.T) {
 	t.Run("Fake image extension (.jpg with text content) rejected with 400 and uploader NOT called", func(t *testing.T) {
 		uploaderCalled := false
 		origUploader := LaporanUploader
-		LaporanUploader = func(fh *multipart.FileHeader) (string, error) {
+		LaporanUploader = func(_ context.Context, fh *multipart.FileHeader, _ utils.MediaScope) (string, error) {
 			uploaderCalled = true
 			return "https://mock.cloudinary/img.jpg", nil
 		}
@@ -326,7 +327,7 @@ func TestCreateLaporan_FileValidation(t *testing.T) {
 	t.Run("Corrupt binary image rejected with 400 and uploader NOT called", func(t *testing.T) {
 		uploaderCalled := false
 		origUploader := LaporanUploader
-		LaporanUploader = func(fh *multipart.FileHeader) (string, error) {
+		LaporanUploader = func(_ context.Context, fh *multipart.FileHeader, _ utils.MediaScope) (string, error) {
 			uploaderCalled = true
 			return "https://mock.cloudinary/img.jpg", nil
 		}
@@ -392,7 +393,7 @@ func TestCreateLaporan_FileValidation(t *testing.T) {
 
 		uploaderCalled := false
 		origUploader := LaporanUploader
-		LaporanUploader = func(fh *multipart.FileHeader) (string, error) {
+		LaporanUploader = func(_ context.Context, fh *multipart.FileHeader, _ utils.MediaScope) (string, error) {
 			uploaderCalled = true
 			return "https://mock.cloudinary/img.jpg", nil
 		}

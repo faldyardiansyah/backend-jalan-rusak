@@ -83,6 +83,9 @@ func setupChatSecurityFixtures(t *testing.T) (*chatSecurityFixtures, func()) {
 
 	f.adminPU = models.User{Name: "Admin PU Chat", Email: fmt.Sprintf("pu_%d@chat.test", nowNano), Role: models.RoleAdminPu, TokenVersion: 1}
 	config.DB.Create(&f.adminPU)
+	if err := config.DB.Create(&models.AdminPUChatWilayah{AdminID: f.adminPU.ID, WilayahID: f.desaA.ID}).Error; err != nil {
+		t.Fatal(err)
+	}
 	f.superAdmin = models.User{Name: "Super Admin Chat", Email: fmt.Sprintf("sa_%d@chat.test", nowNano), Role: models.RoleSuperAdmin, TokenVersion: 1}
 	config.DB.Create(&f.superAdmin)
 
@@ -167,6 +170,10 @@ func setupChatSecurityFixtures(t *testing.T) (*chatSecurityFixtures, func()) {
 	config.DB.Create(&f.chatDeleted)
 
 	teardown := func() {
+		chatIDs := config.DB.Unscoped().Model(&models.RiwayatChat{}).Select("id").
+			Where("laporan_kerusakan_id IN ?", []uint{f.lapDesaA.ID, f.lapDesaB.ID, f.lapKabupaten.ID, f.lapProvinsi.ID, f.lapNasional.ID, f.lapDeleted.ID})
+		config.DB.Where("chat_id IN (?)", chatIDs).Delete(&models.RiwayatChatBalasan{})
+		config.DB.Where("admin_id = ?", f.adminPU.ID).Delete(&models.AdminPUChatWilayah{})
 		config.DB.Unscoped().Delete(&f.chatDesaA)
 		config.DB.Unscoped().Delete(&f.chatDesaB)
 		config.DB.Unscoped().Delete(&f.chatKabupaten)
@@ -1301,8 +1308,8 @@ func TestBE9_ChatSecurity_StandaloneSuite(t *testing.T) {
 		lapProv := models.LaporanKerusakan{Model: gorm.Model{ID: 22}, UserID: 100, JenisJalan: "provinsi", WilayahID: 1}
 		lapNas := models.LaporanKerusakan{Model: gorm.Model{ID: 23}, UserID: 100, JenisJalan: "nasional", WilayahID: 1}
 
-		if !utils.CekAksesLaporan(string(models.RoleAdminPu), 30, lapKab) {
-			t.Errorf("PU must access kabupaten road chat")
+		if utils.CekAksesLaporan(string(models.RoleAdminPu), 30, lapKab) {
+			t.Errorf("PU requires a database-backed region grant for kabupaten chat")
 		}
 		if utils.CekAksesLaporan(string(models.RoleAdminPu), 30, lapDesa) {
 			t.Errorf("PU must NOT access desa road chat")

@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"mime/multipart"
@@ -581,10 +582,10 @@ func TestProfile_AvatarUpload_Validation(t *testing.T) {
 		AvatarDeleter = oldDeleter
 	}()
 
-	AvatarUploader = func(fileHeader *multipart.FileHeader) (string, error) {
+	AvatarUploader = func(_ context.Context, fileHeader *multipart.FileHeader, _ utils.MediaScope) (string, error) {
 		return "https://res.cloudinary.com/test/image/upload/profile_avatars/new_uploaded_avatar.jpg", nil
 	}
-	AvatarDeleter = func(fileURL string) error {
+	AvatarDeleter = func(fileURL string, _ utils.MediaScope) error {
 		return nil
 	}
 
@@ -692,13 +693,13 @@ func TestProfile_AvatarUpload_ReplacementFlow(t *testing.T) {
 	}()
 
 	deletedURLs := make([]string, 0)
-	AvatarDeleter = func(fileURL string) error {
+	AvatarDeleter = func(fileURL string, _ utils.MediaScope) error {
 		deletedURLs = append(deletedURLs, fileURL)
 		return nil
 	}
 
 	// Sub-test A: Upload failure -> Profile tidak berubah
-	AvatarUploader = func(fileHeader *multipart.FileHeader) (string, error) {
+	AvatarUploader = func(_ context.Context, fileHeader *multipart.FileHeader, _ utils.MediaScope) (string, error) {
 		return "", fmt.Errorf("Cloudinary upload failed (network timeout)")
 	}
 
@@ -720,7 +721,7 @@ func TestProfile_AvatarUpload_ReplacementFlow(t *testing.T) {
 
 	// Sub-test B: Upload success -> Simpan baru & hapus avatar lama
 	newAvatarURL := "https://res.cloudinary.com/test/image/upload/profile_avatars/brand_new_avatar.jpg"
-	AvatarUploader = func(fileHeader *multipart.FileHeader) (string, error) {
+	AvatarUploader = func(_ context.Context, fileHeader *multipart.FileHeader, _ utils.MediaScope) (string, error) {
 		return newAvatarURL, nil
 	}
 
@@ -781,7 +782,7 @@ func TestProfile_AvatarDelete_Idempotent(t *testing.T) {
 	oldDeleter := AvatarDeleter
 	defer func() { AvatarDeleter = oldDeleter }()
 	deletedCount := 0
-	AvatarDeleter = func(fileURL string) error {
+	AvatarDeleter = func(fileURL string, _ utils.MediaScope) error {
 		deletedCount++
 		return nil
 	}

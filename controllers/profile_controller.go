@@ -17,7 +17,7 @@ import (
 var (
 	// AvatarUploader dan AvatarDeleter menggunakan fungsi Cloudinary existing
 	// Bisa di-override pada unit test
-	AvatarUploader = utils.UploadAvatarCloudinary
+	AvatarUploader = utils.UploadCloudinary
 	AvatarDeleter  = utils.DeleteCloudinary
 )
 
@@ -77,15 +77,15 @@ func GetProfile(c *gin.Context) {
 		"status":  "success",
 		"message": "Profil berhasil diambil",
 		"data": gin.H{
-			"id":            user.ID,
-			"name":          user.Name,
-			"email":         user.Email,
-			"phone":         user.Phone,
-			"role":          user.Role,
-			"wilayah_id":    user.WilayahID,
-			"wilayah":       wilayahData,
-			"avatar_url":    avatarURL,
-			"last_login_at": user.LastLoginAt,
+			"id":                  user.ID,
+			"name":                user.Name,
+			"email":               user.Email,
+			"phone":               user.Phone,
+			"role":                user.Role,
+			"wilayah_id":          user.WilayahID,
+			"wilayah":             wilayahData,
+			"avatar_url":          avatarURL,
+			"last_login_at":       user.LastLoginAt,
 			"password_changed_at": user.PasswordChangedAt,
 		},
 	})
@@ -194,15 +194,15 @@ func UpdateProfile(c *gin.Context) {
 		"status":  "success",
 		"message": "Profil berhasil diperbarui",
 		"data": gin.H{
-			"id":            user.ID,
-			"name":          user.Name,
-			"email":         user.Email,
-			"phone":         user.Phone,
-			"role":          user.Role,
-			"wilayah_id":    user.WilayahID,
-			"wilayah":       wilayahData,
-			"avatar_url":    avatarURL,
-			"last_login_at": user.LastLoginAt,
+			"id":                  user.ID,
+			"name":                user.Name,
+			"email":               user.Email,
+			"phone":               user.Phone,
+			"role":                user.Role,
+			"wilayah_id":          user.WilayahID,
+			"wilayah":             wilayahData,
+			"avatar_url":          avatarURL,
+			"last_login_at":       user.LastLoginAt,
 			"password_changed_at": user.PasswordChangedAt,
 		},
 	})
@@ -327,6 +327,7 @@ func UploadAvatar(c *gin.Context) {
 		return
 	}
 
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2*1024*1024+128*1024)
 	fileHeader, err := c.FormFile("avatar")
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
@@ -354,39 +355,8 @@ func UploadAvatar(c *gin.Context) {
 		return
 	}
 
-	oldAvatar := ""
-	if user.AvatarURL != nil && *user.AvatarURL != "" {
-		oldAvatar = *user.AvatarURL
-	} else if user.ProfilePhoto != "" {
-		oldAvatar = user.ProfilePhoto
-	}
-
-	// Upload avatar baru ke Cloudinary
-	newAvatarURL, err := AvatarUploader(fileHeader)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"status":  "error",
-			"message": "Gagal mengunggah avatar ke storage",
-		})
+	if !replaceAvatar(c, &user, fileHeader) {
 		return
-	}
-
-	// Simpan URL baru ke DB
-	user.AvatarURL = &newAvatarURL
-	user.ProfilePhoto = newAvatarURL
-	if err := config.DB.Save(&user).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"status":  "error",
-			"message": "Gagal memperbarui avatar di database",
-		})
-		return
-	}
-
-	// Hapus avatar lama di Cloudinary setelah DB update berhasil (jika ada dan berbeda)
-	if oldAvatar != "" && oldAvatar != newAvatarURL {
-		go func(urlToDelete string) {
-			_ = AvatarDeleter(urlToDelete)
-		}(oldAvatar)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -422,25 +392,12 @@ func DeleteAvatar(c *gin.Context) {
 		return
 	}
 
-	oldAvatar := ""
-	if user.AvatarURL != nil && *user.AvatarURL != "" {
-		oldAvatar = *user.AvatarURL
-	} else if user.ProfilePhoto != "" {
-		oldAvatar = user.ProfilePhoto
-	}
-
-	// Idempotent: jika tidak ada avatar, langsung return success
+	oldAvatar := currentAvatar(user)
 	if oldAvatar != "" {
-		_ = AvatarDeleter(oldAvatar)
-		user.AvatarURL = nil
-		user.ProfilePhoto = ""
-		if err := config.DB.Save(&user).Error; err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"status":  "error",
-				"message": "Gagal menghapus avatar dari database",
-			})
+		if !updateAvatarColumns(c, user, nil, "") {
 			return
 		}
+		_ = AvatarDeleter(oldAvatar, utils.MediaScope{Purpose: utils.ProfileAvatar, Owner: user.ID})
 	}
 
 	c.JSON(http.StatusOK, gin.H{

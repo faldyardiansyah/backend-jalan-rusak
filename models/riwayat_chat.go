@@ -15,6 +15,8 @@ type RiwayatChat struct {
 	User   User   `json:"user" gorm:"foreignKey:UserID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
 	Pesan  string `json:"pesan" gorm:"type:text;not null"`
 
+	LampiranWarga *RiwayatChatLampiranWarga `json:"-" gorm:"-"`
+
 	AdminID   *uint      `json:"admin_id"`
 	Admin     *User      `gorm:"foreignKey:AdminID" json:"admin,omitempty"`
 	Balasan   *string    `json:"balasan" gorm:"type:text"`

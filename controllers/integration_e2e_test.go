@@ -2,6 +2,7 @@ package controllers_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"mime/multipart"
@@ -51,7 +52,6 @@ func setupBE17Router() *gin.Engine {
 	routes.SetupRoutes(r)
 	return r
 }
-
 
 // 1. TestBE17_01_AuthLifecycle
 func TestBE17_01_AuthLifecycle(t *testing.T) {
@@ -172,7 +172,7 @@ func TestBE17_02_WargaLifecycle(t *testing.T) {
 
 	// B. Create Laporan via Multipart
 	origUploader := wargaController.LaporanUploader
-	wargaController.LaporanUploader = func(file *multipart.FileHeader) (string, error) {
+	wargaController.LaporanUploader = func(_ context.Context, file *multipart.FileHeader, _ utils.MediaScope) (string, error) {
 		return "https://res.cloudinary.com/roadis/image/upload/v12345/test_laporan.jpg", nil
 	}
 	defer func() { wargaController.LaporanUploader = origUploader }()
@@ -598,7 +598,7 @@ func TestBE17_06_ReportLifecycle(t *testing.T) {
 
 	// Step 3: PROSES -> SELESAI dengan foto bukti (simulasi form-data)
 	origBuktiUploader := adminController.BuktiUploader
-	adminController.BuktiUploader = func(file *multipart.FileHeader) (string, error) {
+	adminController.BuktiUploader = func(_ context.Context, file *multipart.FileHeader, _ utils.MediaScope) (string, error) {
 		return "https://res.cloudinary.com/roadis/image/upload/v12345/bukti_selesai.jpg", nil
 	}
 	defer func() { adminController.BuktiUploader = origBuktiUploader }()
@@ -688,6 +688,7 @@ func TestBE17_07_ChatLifecycle(t *testing.T) {
 	var chatRecord models.RiwayatChat
 	config.DB.Where("laporan_kerusakan_id = ? AND user_id = ?", laporan.ID, warga.ID).First(&chatRecord)
 	defer config.DB.Unscoped().Delete(&chatRecord)
+	defer config.DB.Where("chat_id = ?", chatRecord.ID).Delete(&models.RiwayatChatBalasan{})
 
 	// C. Admin Pemdes replies
 	pReply, _ := json.Marshal(map[string]string{"balasan": "Tim kami sedang meluncur ke lokasi"})
@@ -846,10 +847,10 @@ func TestBE17_10_MapLifecycle(t *testing.T) {
 
 	// Seed one valid coordinate and one invalid coordinate
 	lapValid := models.LaporanKerusakan{
-		Judul: "Titik Valid", JenisJalan: "desa", WilayahID: wilayah.ID, UserID: user.ID, Status: "menunggu", Latitude: -6.3265, Longitude: 108.3221,
+		Judul: "Titik Valid", JenisJalan: "desa", WilayahID: wilayah.ID, UserID: user.ID, Status: "proses", Latitude: -6.3265, Longitude: 108.3221,
 	}
 	lapInvalid := models.LaporanKerusakan{
-		Judul: "Titik Invalid", JenisJalan: "desa", WilayahID: wilayah.ID, UserID: user.ID, Status: "menunggu", Latitude: 999.0, Longitude: 999.0,
+		Judul: "Titik Invalid", JenisJalan: "desa", WilayahID: wilayah.ID, UserID: user.ID, Status: "proses", Latitude: 999.0, Longitude: 999.0,
 	}
 	config.DB.Create(&lapValid)
 	config.DB.Create(&lapInvalid)
@@ -867,12 +868,23 @@ func TestBE17_10_MapLifecycle(t *testing.T) {
 	if wMap.Code != http.StatusOK {
 		t.Fatalf("Warga map query failed: %d", wMap.Code)
 	}
-	bodyStr := wMap.Body.String()
-	if !strings.Contains(bodyStr, "Titik Valid") {
-		t.Errorf("Expected valid coordinate point to be included in map response: %s", bodyStr)
+	var markers struct {
+		Data []struct {
+			ID uint
+		}
 	}
-	if strings.Contains(bodyStr, "Titik Invalid") {
-		t.Errorf("Invalid coordinate point must be excluded from map points: %s", bodyStr)
+	if err := json.Unmarshal(wMap.Body.Bytes(), &markers); err != nil {
+		t.Fatal(err)
+	}
+	validPresent := false
+	for _, marker := range markers.Data {
+		validPresent = validPresent || marker.ID == lapValid.ID
+		if marker.ID == lapInvalid.ID {
+			t.Error("invalid coordinates must be excluded from public map points")
+		}
+	}
+	if !validPresent {
+		t.Error("expected the report with valid coordinates to be present")
 	}
 }
 

@@ -1,7 +1,14 @@
 # Environment files
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+
+# Local database dump containing account data
+/migrations/backup_db_jalan_rusak_pre_tahap2b_20261123.sql
+/migrations/backup_*.sql
+/migrations/backup_*.sql.*
+/migrations/dump_*.sql
+/migrations/dump_*.sql.*
 
 # IDE & Editor configs
 .vscode/

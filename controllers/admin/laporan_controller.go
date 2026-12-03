@@ -350,12 +350,6 @@ func GetAllLaporan(c *gin.Context) {
 		return
 	}
 
-	for i := range listLaporan {
-		if listLaporan[i].Severity == "" {
-			listLaporan[i].Severity = "belum_dinilai"
-		}
-	}
-
 	c.JSON(http.StatusOK, gin.H{
 		"status":  "success",
 		"message": "Laporan kerusakan berhasil diambil",
@@ -395,9 +389,9 @@ func getLaporanExportHeaders() []string {
 // formatLaporanExportRow memetakan data entitas laporan ke 20 kolom terstandarisasi
 // dengan sanitasi formula injection dan formatting yang aman.
 func formatLaporanExportRow(lap *models.LaporanKerusakan, index int) []string {
-	sev := lap.Severity
-	if sev == "" {
-		sev = "belum_dinilai"
+	sev := "belum_dinilai"
+	if lap.Severity != nil {
+		sev = *lap.Severity
 	}
 	var sevLabel string
 	switch strings.ToLower(sev) {
@@ -942,9 +936,9 @@ func generateLaporanPDF(scopeStr, filterSummaryStr string, listLaporan []models.
 			}
 
 			// Format values konsisten dengan CSV/XLSX
-			sev := lap.Severity
-			if sev == "" {
-				sev = "belum_dinilai"
+			sev := "belum_dinilai"
+			if lap.Severity != nil {
+				sev = *lap.Severity
 			}
 			var sevLabel string
 			switch strings.ToLower(sev) {
@@ -1198,33 +1192,9 @@ func GetLaporanByID(c *gin.Context) {
 		Preload("Wilayah").
 		Where("laporan_kerusakan.id = ? AND laporan_kerusakan.deleted_at IS NULL", id)
 
-	switch role {
-	case "admin_pemdes":
-		var adminUser models.User
-		if err := config.DB.First(&adminUser, userID).Error; err != nil {
-			c.JSON(http.StatusNotFound, gin.H{
-				"status":  "error",
-				"message": "Data admin tidak ditemukan",
-			})
-			return
-		}
-
-		if adminUser.WilayahID == nil || *adminUser.WilayahID == 0 {
-			c.JSON(http.StatusForbidden, gin.H{
-				"status":  "error",
-				"message": "Admin Pemdes belum memiliki wilayah",
-			})
-			return
-		}
-
-		query = query.Where("laporan_kerusakan.wilayah_id = ? AND laporan_kerusakan.jenis_jalan = ?", *adminUser.WilayahID, "desa")
-	case "admin_pu", "super_admin":
-		// admin_pu dan super_admin: dapat melihat semua jenis jalan pada view detail laporan
-	default:
-		c.JSON(http.StatusForbidden, gin.H{
-			"status":  "error",
-			"message": "Akses tidak diizinkan",
-		})
+	query, err = scopeAdminReportRead(query, models.UserRole(role), userID)
+	if err != nil {
+		writeSeverityOperationError(c, err, "Gagal memeriksa akses laporan")
 		return
 	}
 
@@ -1234,10 +1204,6 @@ func GetLaporanByID(c *gin.Context) {
 			"message": "Laporan tidak ditemukan",
 		})
 		return
-	}
-
-	if laporan.Severity == "" {
-		laporan.Severity = "belum_dinilai"
 	}
 
 	c.JSON(http.StatusOK, gin.H{

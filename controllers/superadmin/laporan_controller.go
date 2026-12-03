@@ -9,6 +9,8 @@ import (
 	"backend-jalan-rusak/utils"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 func DeleteLaporanSpam(c *gin.Context) {
@@ -51,16 +53,23 @@ func DeleteLaporanSpam(c *gin.Context) {
 		return
 	}
 
-	if laporan.ImageURL != "" {
-		_ = utils.DeleteCloudinary(laporan.ImageURL)
-	}
-
-	if laporan.FotoBukti != "" {
-		_ = utils.DeleteCloudinary(laporan.FotoBukti)
-	}
+	deleteUnusedReportAsset(laporan.ImageURL, utils.MediaScope{Purpose: utils.ReportPhoto, Owner: laporan.UserID})
+	deleteUnusedReportAsset(laporan.FotoBukti, utils.MediaScope{Purpose: utils.RepairEvidence, Owner: laporan.ID})
 
 	c.JSON(http.StatusOK, gin.H{
 		"status":  "success",
 		"message": "Laporan '" + laporan.Judul + "' berhasil dihapus (ditandai spam)",
 	})
+}
+
+func deleteUnusedReportAsset(url string, scope utils.MediaScope) {
+	if url == "" {
+		return
+	}
+	var linked int64
+	db := config.DB.Session(&gorm.Session{Logger: logger.Discard})
+	if db.Model(&models.LaporanKerusakan{}).Where("image_url = ? OR foto_bukti = ?", url, url).
+		Count(&linked).Error == nil && linked == 0 {
+		_ = utils.DeleteCloudinary(url, scope)
+	}
 }

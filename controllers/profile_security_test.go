@@ -2,6 +2,7 @@ package controllers_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"mime/multipart"
@@ -32,7 +33,6 @@ func setupBE11Router() *gin.Engine {
 	routes.SetupRoutes(r)
 	return r
 }
-
 
 func createMultipartLegacyPhotoRequest(fieldName, filename string, content []byte) (*http.Request, error) {
 	body := &bytes.Buffer{}
@@ -523,10 +523,10 @@ func TestBE11_Profile_Integration(t *testing.T) {
 		}()
 
 		uploadedPhotoURL := "https://res.cloudinary.com/test/image/upload/legacy_profile.jpg"
-		controllers.AvatarUploader = func(fh *multipart.FileHeader) (string, error) {
+		controllers.AvatarUploader = func(_ context.Context, fh *multipart.FileHeader, _ utils.MediaScope) (string, error) {
 			return uploadedPhotoURL, nil
 		}
-		controllers.AvatarDeleter = func(url string) error {
+		controllers.AvatarDeleter = func(url string, _ utils.MediaScope) error {
 			return nil
 		}
 

@@ -16,6 +16,31 @@ import (
 
 var emailRegex = regexp.MustCompile(`^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$`)
 
+type managedUserResponse struct {
+	ID           uint            `json:"id"`
+	Name         string          `json:"name"`
+	Email        string          `json:"email"`
+	Role         models.UserRole `json:"role"`
+	WilayahID    *uint           `json:"wilayah_id"`
+	Wilayah      *models.Wilayah `json:"wilayah,omitempty"`
+	ProfilePhoto string          `json:"profile_photo"`
+	Phone        *string         `json:"phone"`
+	CreatedAt    time.Time       `json:"created_at"`
+	UpdatedAt    time.Time       `json:"updated_at"`
+}
+
+func managedUser(user models.User) managedUserResponse {
+	result := managedUserResponse{
+		ID: user.ID, Name: user.Name, Email: user.Email, Role: user.Role,
+		WilayahID: user.WilayahID, ProfilePhoto: user.ProfilePhoto, Phone: user.Phone,
+		CreatedAt: user.CreatedAt, UpdatedAt: user.UpdatedAt,
+	}
+	if user.Wilayah.ID != 0 {
+		result.Wilayah = &user.Wilayah
+	}
+	return result
+}
+
 func GetAllUsers(c *gin.Context) {
 	if config.DB == nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
@@ -97,10 +122,14 @@ func GetAllUsers(c *gin.Context) {
 		return
 	}
 
+	results := make([]managedUserResponse, 0, len(users))
+	for _, user := range users {
+		results = append(results, managedUser(user))
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"status": "success",
 		"data": gin.H{
-			"users":      users,
+			"users":      results,
 			"page":       page,
 			"limit":      limit,
 			"total":      totalData,
@@ -267,12 +296,11 @@ func CreateUser(c *gin.Context) {
 	}
 
 	config.DB.Preload("Wilayah").First(&newUser, newUser.ID)
-	newUser.Password = ""
 
 	c.JSON(http.StatusOK, gin.H{
 		"status":  "success",
 		"message": "Pengguna berhasil dibuat",
-		"data":    newUser,
+		"data":    managedUser(newUser),
 	})
 }
 
@@ -310,11 +338,9 @@ func ShowUser(c *gin.Context) {
 		return
 	}
 
-	user.Password = ""
-
 	c.JSON(http.StatusOK, gin.H{
 		"status": "success",
-		"data":   user,
+		"data":   managedUser(user),
 	})
 }
 
@@ -509,12 +535,11 @@ func UpdateUser(c *gin.Context) {
 	}
 
 	config.DB.Preload("Wilayah").First(&user, user.ID)
-	user.Password = ""
 
 	c.JSON(http.StatusOK, gin.H{
 		"status":  "success",
 		"message": "Pengguna berhasil diperbarui",
-		"data":    user,
+		"data":    managedUser(user),
 	})
 }
 

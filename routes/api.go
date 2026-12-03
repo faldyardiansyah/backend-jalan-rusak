@@ -17,12 +17,15 @@ func SetupRoutes(r *gin.Engine) {
 		public.GET("/captcha", controllers.GetCaptcha)
 		public.POST("/register", controllers.Register)
 		public.POST("/login", controllers.Login)
+		public.POST("/auth/google", controllers.GoogleLogin)
 		public.GET("/health", controllers.HealthCheck)
 	}
 
 	api := r.Group("/api")
 	api.Use(middlewares.AuthMiddleware())
 	{
+		api.GET("/chat/attachments/:chat_id", controllers.GetLampiranChatWarga)
+
 		warga := api.Group("/warga")
 		warga.Use(middlewares.RequireRole("warga"))
 		{
@@ -35,6 +38,7 @@ func SetupRoutes(r *gin.Engine) {
 			warga.GET("/laporan/:id/chat", controllers.GetChatByLaporanID)
 			warga.POST("/laporan/:id/chat", controllers.SendPesanWarga)
 			warga.GET("/cek-jalan", wargaController.CekJalan)
+			warga.POST("/ai/analyze", wargaController.AnalyzeRoadDamage)
 		}
 
 		admin := api.Group("/admin")
@@ -53,6 +57,7 @@ func SetupRoutes(r *gin.Engine) {
 			admin.GET("/laporan/:id/riwayat-status", adminController.GetRiwayatStatusLaporan)
 			admin.PUT("/laporan/:id/status", adminController.UpdateStatusLaporan)
 			admin.PUT("/laporan/:id/severity", adminController.UpdateSeverityLaporan)
+			admin.GET("/laporan/:id/severity-history", adminController.GetRiwayatPenilaianSeverity)
 			admin.GET("/map/laporan", adminController.GetMapLaporan)
 			admin.GET("/chat", controllers.GetAdminInbox)
 			admin.GET("/laporan/:id/chat", controllers.GetChatByLaporanID)

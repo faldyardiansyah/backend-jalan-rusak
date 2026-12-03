@@ -322,27 +322,27 @@ func TestPrioritySortingAndActiveStatus(t *testing.T) {
 	timeOld := time.Date(2026, 6, 1, 10, 0, 0, 0, time.Local)
 	timeNew := time.Date(2026, 6, 20, 10, 0, 0, 0, time.Local)
 
-	lapBeratOld := models.LaporanKerusakan{Judul: "Berat Old", Severity: "berat", Status: "menunggu"}
+	lapBeratOld := models.LaporanKerusakan{Judul: "Berat Old", Severity: severityPtr("berat"), Status: "menunggu"}
 	lapBeratOld.ID = 1
 	lapBeratOld.CreatedAt = timeOld
 
-	lapBelumDinilaiOld := models.LaporanKerusakan{Judul: "Belum Dinilai Old", Severity: "belum_dinilai", Status: "menunggu"}
+	lapBelumDinilaiOld := models.LaporanKerusakan{Judul: "Belum Dinilai Old", Status: "menunggu"}
 	lapBelumDinilaiOld.ID = 2
 	lapBelumDinilaiOld.CreatedAt = timeOld
 
-	lapSedangNew := models.LaporanKerusakan{Judul: "Sedang New", Severity: "sedang", Status: "proses"}
+	lapSedangNew := models.LaporanKerusakan{Judul: "Sedang New", Severity: severityPtr("sedang"), Status: "proses"}
 	lapSedangNew.ID = 3
 	lapSedangNew.CreatedAt = timeNew
 
-	lapRinganOld := models.LaporanKerusakan{Judul: "Ringan Old", Severity: "ringan", Status: "menunggu"}
+	lapRinganOld := models.LaporanKerusakan{Judul: "Ringan Old", Severity: severityPtr("ringan"), Status: "menunggu"}
 	lapRinganOld.ID = 4
 	lapRinganOld.CreatedAt = timeOld
 
-	lapBeratNew := models.LaporanKerusakan{Judul: "Berat New", Severity: "berat", Status: "proses"}
+	lapBeratNew := models.LaporanKerusakan{Judul: "Berat New", Severity: severityPtr("berat"), Status: "proses"}
 	lapBeratNew.ID = 5
 	lapBeratNew.CreatedAt = timeNew
 
-	lapSelesaiBerat := models.LaporanKerusakan{Judul: "Selesai Berat", Severity: "berat", Status: "selesai"}
+	lapSelesaiBerat := models.LaporanKerusakan{Judul: "Selesai Berat", Severity: severityPtr("berat"), Status: "selesai"}
 	lapSelesaiBerat.ID = 6
 	lapSelesaiBerat.CreatedAt = timeOld
 
@@ -362,8 +362,12 @@ func TestPrioritySortingAndActiveStatus(t *testing.T) {
 	// 2. Sort priority simulation:
 	// Rank: berat (1) -> belum_dinilai (2) -> sedang (3) -> ringan (4)
 	// Tie-breaker: CreatedAt ASC -> ID ASC
-	getRank := func(sev string) int {
-		switch strings.ToLower(sev) {
+	getRank := func(sev *string) int {
+		if sev == nil {
+			return 2
+		}
+
+		switch strings.ToLower(*sev) {
 		case "berat":
 			return 1
 		case "belum_dinilai", "":
@@ -484,7 +488,7 @@ func TestGetAllLaporan_LiveDatabaseQuery(t *testing.T) {
 		ImageURL:      "https://example.com/1.jpg",
 		TipeKerusakan: "Lubang",
 		Status:        "menunggu",
-		Severity:      "ringan",
+		Severity:      severityPtr("ringan"),
 	}
 	lap1.CreatedAt = baseTime.Add(-3 * 24 * time.Hour) // 3 hari lalu
 	config.DB.Create(&lap1)
@@ -500,7 +504,7 @@ func TestGetAllLaporan_LiveDatabaseQuery(t *testing.T) {
 		ImageURL:      "https://example.com/2.jpg",
 		TipeKerusakan: "Retak",
 		Status:        "proses",
-		Severity:      "sedang",
+		Severity:      severityPtr("sedang"),
 	}
 	lap2.CreatedAt = baseTime.Add(-2 * 24 * time.Hour) // 2 hari lalu
 	config.DB.Create(&lap2)
@@ -516,7 +520,7 @@ func TestGetAllLaporan_LiveDatabaseQuery(t *testing.T) {
 		ImageURL:      "https://example.com/3.jpg",
 		TipeKerusakan: "Amblas",
 		Status:        "menunggu",
-		Severity:      "berat",
+		Severity:      severityPtr("berat"),
 	}
 	lap3.CreatedAt = baseTime.Add(-1 * 24 * time.Hour) // 1 hari lalu
 	config.DB.Create(&lap3)
@@ -532,7 +536,6 @@ func TestGetAllLaporan_LiveDatabaseQuery(t *testing.T) {
 		ImageURL:      "https://example.com/4.jpg",
 		TipeKerusakan: "Bergelombang",
 		Status:        "selesai",
-		Severity:      "", // Belum dinilai / kosong
 	}
 	lap4.CreatedAt = baseTime // hari ini
 	config.DB.Create(&lap4)
@@ -545,9 +548,9 @@ func TestGetAllLaporan_LiveDatabaseQuery(t *testing.T) {
 
 	// Helper untuk memanggil GetAllLaporan via Gin TestContext
 	callAPI := func(role string, userID uint, queryStr string) (*httptest.ResponseRecorder, struct {
-		Status string                   `json:"status"`
+		Status string                    `json:"status"`
 		Data   []models.LaporanKerusakan `json:"data"`
-		Total  int64                    `json:"total"`
+		Total  int64                     `json:"total"`
 	}) {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
@@ -559,9 +562,9 @@ func TestGetAllLaporan_LiveDatabaseQuery(t *testing.T) {
 		GetAllLaporan(c)
 
 		var resp struct {
-			Status string                   `json:"status"`
+			Status string                    `json:"status"`
 			Data   []models.LaporanKerusakan `json:"data"`
-			Total  int64                    `json:"total"`
+			Total  int64                     `json:"total"`
 		}
 		if w.Code == http.StatusOK {
 			_ = json.Unmarshal(w.Body.Bytes(), &resp)
@@ -584,15 +587,15 @@ func TestGetAllLaporan_LiveDatabaseQuery(t *testing.T) {
 	t.Run("2. Filter Severity (sedang vs belum_dinilai)", func(t *testing.T) {
 		_, respSedang := callAPI("super_admin", superAdmin.ID, "?severity=sedang")
 		for _, item := range respSedang.Data {
-			if item.Severity != "sedang" {
-				t.Errorf("expected severity 'sedang', got '%s'", item.Severity)
+			if item.Severity == nil || *item.Severity != "sedang" {
+				t.Errorf("expected severity 'sedang', got %v", item.Severity)
 			}
 		}
 
 		_, respBelum := callAPI("super_admin", superAdmin.ID, "?severity=belum_dinilai")
 		for _, item := range respBelum.Data {
-			if item.Severity != "belum_dinilai" && item.Severity != "" {
-				t.Errorf("expected severity 'belum_dinilai', got '%s'", item.Severity)
+			if item.Severity != nil {
+				t.Errorf("expected null severity, got %v", item.Severity)
 			}
 		}
 	})
@@ -741,3 +744,5 @@ func TestGetAllLaporan_LiveDatabaseQuery(t *testing.T) {
 		}
 	})
 }
+
+func severityPtr(value string) *string { return &value }

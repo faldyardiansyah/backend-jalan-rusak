@@ -2,6 +2,7 @@ package admin
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"mime/multipart"
@@ -424,7 +425,7 @@ func TestUpdateStatusLaporan_FileUploadSecurityAndScope(t *testing.T) {
 	t.Run("Oversized foto_bukti (>5MB) rejected with 400 and uploader NOT called", func(t *testing.T) {
 		uploaderCalled := false
 		origUploader := BuktiUploader
-		BuktiUploader = func(fh *multipart.FileHeader) (string, error) {
+		BuktiUploader = func(_ context.Context, fh *multipart.FileHeader, _ utils.MediaScope) (string, error) {
 			uploaderCalled = true
 			return "https://mock.cloudinary/bukti.jpg", nil
 		}
@@ -456,7 +457,7 @@ func TestUpdateStatusLaporan_FileUploadSecurityAndScope(t *testing.T) {
 	t.Run("Disallowed extension (.pdf) rejected with 400 and uploader NOT called", func(t *testing.T) {
 		uploaderCalled := false
 		origUploader := BuktiUploader
-		BuktiUploader = func(fh *multipart.FileHeader) (string, error) {
+		BuktiUploader = func(_ context.Context, fh *multipart.FileHeader, _ utils.MediaScope) (string, error) {
 			uploaderCalled = true
 			return "https://mock.cloudinary/bukti.jpg", nil
 		}
@@ -486,7 +487,7 @@ func TestUpdateStatusLaporan_FileUploadSecurityAndScope(t *testing.T) {
 	t.Run("Fake image extension (.jpg with text) rejected with 400 and uploader NOT called", func(t *testing.T) {
 		uploaderCalled := false
 		origUploader := BuktiUploader
-		BuktiUploader = func(fh *multipart.FileHeader) (string, error) {
+		BuktiUploader = func(_ context.Context, fh *multipart.FileHeader, _ utils.MediaScope) (string, error) {
 			uploaderCalled = true
 			return "https://mock.cloudinary/bukti.jpg", nil
 		}
@@ -516,7 +517,7 @@ func TestUpdateStatusLaporan_FileUploadSecurityAndScope(t *testing.T) {
 	t.Run("Corrupt binary rejected with 400 and uploader NOT called", func(t *testing.T) {
 		uploaderCalled := false
 		origUploader := BuktiUploader
-		BuktiUploader = func(fh *multipart.FileHeader) (string, error) {
+		BuktiUploader = func(_ context.Context, fh *multipart.FileHeader, _ utils.MediaScope) (string, error) {
 			uploaderCalled = true
 			return "https://mock.cloudinary/bukti.jpg", nil
 		}
@@ -546,7 +547,7 @@ func TestUpdateStatusLaporan_FileUploadSecurityAndScope(t *testing.T) {
 	t.Run("Valid JPEG <= 5MB on status selesai accepted and uploader called", func(t *testing.T) {
 		uploaderCalled := false
 		origUploader := BuktiUploader
-		BuktiUploader = func(fh *multipart.FileHeader) (string, error) {
+		BuktiUploader = func(_ context.Context, fh *multipart.FileHeader, _ utils.MediaScope) (string, error) {
 			uploaderCalled = true
 			return "https://mock.cloudinary/bukti.jpg", nil
 		}
@@ -722,7 +723,6 @@ func TestUpdateSeverityLaporan_ScopeAndValidation(t *testing.T) {
 		TipeKerusakan: "pothole",
 		JenisJalan:    "desa",
 		Status:        "menunggu",
-		Severity:      "belum_dinilai",
 	}
 	laporanDesaB := models.LaporanKerusakan{
 		UserID:        wargaUser.ID,
@@ -735,7 +735,6 @@ func TestUpdateSeverityLaporan_ScopeAndValidation(t *testing.T) {
 		TipeKerusakan: "pothole",
 		JenisJalan:    "desa",
 		Status:        "menunggu",
-		Severity:      "belum_dinilai",
 	}
 	laporanKab := models.LaporanKerusakan{
 		UserID:        wargaUser.ID,
@@ -748,7 +747,6 @@ func TestUpdateSeverityLaporan_ScopeAndValidation(t *testing.T) {
 		TipeKerusakan: "rutting",
 		JenisJalan:    "kabupaten",
 		Status:        "menunggu",
-		Severity:      "belum_dinilai",
 	}
 	config.DB.Create(&laporanDesaA)
 	config.DB.Create(&laporanDesaB)
@@ -764,7 +762,7 @@ func TestUpdateSeverityLaporan_ScopeAndValidation(t *testing.T) {
 	callUpdateSeverity := func(laporanID string, userID uint, role string, severityPayload string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
-		bodyJSON := fmt.Sprintf(`{"severity": %q}`, severityPayload)
+		bodyJSON := fmt.Sprintf(`{"decision":"manual_assessment","severity":%q,"note":"Penilaian lapangan"}`, severityPayload)
 		c.Request = httptest.NewRequest(http.MethodPut, "/api/admin/laporan/"+laporanID+"/severity", strings.NewReader(bodyJSON))
 		c.Request.Header.Set("Content-Type", "application/json")
 		c.Params = gin.Params{{Key: "id", Value: laporanID}}
@@ -809,8 +807,8 @@ func TestUpdateSeverityLaporan_ScopeAndValidation(t *testing.T) {
 
 		var check models.LaporanKerusakan
 		config.DB.First(&check, laporanDesaA.ID)
-		if check.Severity != "berat" {
-			t.Errorf("expected severity in DB to be 'berat', got %q", check.Severity)
+		if check.Severity == nil || *check.Severity != "berat" {
+			t.Errorf("expected severity in DB to be 'berat', got %v", check.Severity)
 		}
 	})
 
@@ -839,8 +837,8 @@ func TestUpdateSeverityLaporan_ScopeAndValidation(t *testing.T) {
 
 		var check models.LaporanKerusakan
 		config.DB.First(&check, laporanKab.ID)
-		if check.Severity != "sedang" {
-			t.Errorf("expected severity in DB to be 'sedang', got %q", check.Severity)
+		if check.Severity == nil || *check.Severity != "sedang" {
+			t.Errorf("expected severity in DB to be 'sedang', got %v", check.Severity)
 		}
 	})
 
@@ -861,8 +859,8 @@ func TestUpdateSeverityLaporan_ScopeAndValidation(t *testing.T) {
 
 		var check models.LaporanKerusakan
 		config.DB.First(&check, laporanDesaB.ID)
-		if check.Severity != "ringan" {
-			t.Errorf("expected severity in DB to be 'ringan', got %q", check.Severity)
+		if check.Severity == nil || *check.Severity != "ringan" {
+			t.Errorf("expected severity in DB to be 'ringan', got %v", check.Severity)
 		}
 	})
 

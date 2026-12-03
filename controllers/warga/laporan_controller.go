@@ -7,39 +7,47 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"backend-jalan-rusak/config"
 	"backend-jalan-rusak/models"
 	"backend-jalan-rusak/utils"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 var (
 	// LaporanUploader menggunakan utils.UploadCloudinary existing, dapat di-override pada unit test
-	LaporanUploader = utils.UploadCloudinary
+	LaporanUploader      = utils.UploadCloudinary
+	LaporanDeleter       = utils.DeleteCloudinary
+	reportReverseGeocode = utils.ReverseGeocodeOSM
 )
 
 type LaporanResponse struct {
-	ID              uint     `json:"id"`
-	UserID          uint     `json:"user_id"`
-	Judul           string   `json:"judul"`
-	Deskripsi       string   `json:"deskripsi"`
-	Latitude        float64  `json:"latitude"`
-	Longitude       float64  `json:"longitude"`
-	ImageURL        string   `json:"image_url"`
-	TipeKerusakan   string   `json:"tipe_kerusakan"`
-	Status          string   `json:"status"`
-	Severity        string   `json:"severity"`
-	AIModel         string   `json:"ai_model,omitempty"`
-	AIConfidence    *float64 `json:"ai_confidence,omitempty"`
-	WaktuLaporan    string   `json:"waktu_laporan"`
-	FotoBukti       string   `json:"foto_bukti,omitempty"`
-	CatatanAdmin    string   `json:"catatan_admin,omitempty"`
-	WilayahID       uint     `json:"wilayah_id"`
-	WilayahNama     string   `json:"wilayah_nama"`
-	JenisJalan      string   `json:"jenis_jalan"`
-	KewenanganJalan string   `json:"kewenangan_jalan"`
+	ID                         uint       `json:"id"`
+	UserID                     uint       `json:"user_id"`
+	Judul                      string     `json:"judul"`
+	Deskripsi                  string     `json:"deskripsi"`
+	Latitude                   float64    `json:"latitude"`
+	Longitude                  float64    `json:"longitude"`
+	ImageURL                   string     `json:"image_url"`
+	TipeKerusakan              string     `json:"tipe_kerusakan"`
+	Status                     string     `json:"status"`
+	Severity                   *string    `json:"severity"`
+	SeverityVerificationStatus string     `json:"severity_verification_status"`
+	SeverityVerifiedBy         *uint      `json:"severity_verified_by"`
+	SeverityVerifiedAt         *time.Time `json:"severity_verified_at"`
+	SeverityLegacy             *string    `json:"severity_legacy"`
+	models.ReportAI
+	WaktuLaporan    string `json:"waktu_laporan"`
+	FotoBukti       string `json:"foto_bukti,omitempty"`
+	CatatanAdmin    string `json:"catatan_admin,omitempty"`
+	WilayahID       uint   `json:"wilayah_id"`
+	WilayahNama     string `json:"wilayah_nama"`
+	JenisJalan      string `json:"jenis_jalan"`
+	KewenanganJalan string `json:"kewenangan_jalan"`
 }
 
 func FormatLaporanToResponse(lap models.LaporanKerusakan) LaporanResponse {
@@ -55,31 +63,29 @@ func FormatLaporanToResponse(lap models.LaporanKerusakan) LaporanResponse {
 		kewenangan = "Pemerintah Pusat (Nasional RI / PUPR)"
 	}
 
-	sev := lap.Severity
-	if sev == "" {
-		sev = "belum_dinilai"
-	}
-
 	return LaporanResponse{
-		ID:              lap.ID,
-		UserID:          lap.UserID,
-		WilayahID:       lap.WilayahID,
-		WilayahNama:     lap.Wilayah.Nama,
-		JenisJalan:      lap.JenisJalan,
-		KewenanganJalan: kewenangan,
-		Judul:           lap.Judul,
-		Deskripsi:       lap.Deskripsi,
-		Latitude:        lap.Latitude,
-		Longitude:       lap.Longitude,
-		ImageURL:        lap.ImageURL,
-		TipeKerusakan:   lap.TipeKerusakan,
-		Status:          lap.Status,
-		Severity:        sev,
-		AIModel:         lap.AIModel,
-		AIConfidence:    lap.AIConfidence,
-		WaktuLaporan:    utils.FormatTanggalIndo(&lap.CreatedAt),
-		FotoBukti:       lap.FotoBukti,
-		CatatanAdmin:    lap.CatatanAdmin,
+		ID:                         lap.ID,
+		UserID:                     lap.UserID,
+		WilayahID:                  lap.WilayahID,
+		WilayahNama:                lap.Wilayah.Nama,
+		JenisJalan:                 lap.JenisJalan,
+		KewenanganJalan:            kewenangan,
+		Judul:                      lap.Judul,
+		Deskripsi:                  lap.Deskripsi,
+		Latitude:                   lap.Latitude,
+		Longitude:                  lap.Longitude,
+		ImageURL:                   lap.ImageURL,
+		TipeKerusakan:              lap.TipeKerusakan,
+		Status:                     lap.Status,
+		Severity:                   lap.Severity,
+		SeverityVerificationStatus: lap.SeverityVerificationStatus,
+		SeverityVerifiedBy:         lap.SeverityVerifiedBy,
+		SeverityVerifiedAt:         lap.SeverityVerifiedAt,
+		SeverityLegacy:             lap.SeverityLegacy,
+		ReportAI:                   lap.ReportAI,
+		WaktuLaporan:               utils.FormatTanggalIndo(&lap.CreatedAt),
+		FotoBukti:                  lap.FotoBukti,
+		CatatanAdmin:               lap.CatatanAdmin,
 	}
 }
 
@@ -111,6 +117,7 @@ func CreateLaporan(c *gin.Context) {
 		return
 	}
 
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, utils.MaxUploadImageSizeBytes+128*1024)
 	judul := strings.TrimSpace(c.PostForm("judul"))
 	if judul == "" || len(judul) > 150 {
 		c.JSON(http.StatusBadRequest, gin.H{
@@ -188,6 +195,12 @@ func CreateLaporan(c *gin.Context) {
 		return
 	}
 
+	ai, err := parseReportAI(c.PostForm)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": err.Error()})
+		return
+	}
+
 	if config.DB == nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"status":  "error",
@@ -196,19 +209,12 @@ func CreateLaporan(c *gin.Context) {
 		return
 	}
 
-	namaWilayahOSM, jenisJalanOSM, errOSM := utils.ReverseGeocodeOSM(lat, lng)
-
-	fmt.Printf(
-		"[ROADIS OSM] lat=%f lng=%f wilayah=%q jenis_jalan=%q error=%v\n",
-		lat,
-		lng,
-		namaWilayahOSM,
-		jenisJalanOSM,
-		errOSM,
-	)
+	// Keep report coordinates and descriptions out of SQL traces, including failed inserts.
+	db := config.DB.Session(&gorm.Session{Logger: logger.Discard})
+	namaWilayahOSM, jenisJalanOSM, errOSM := reportReverseGeocode(lat, lng)
 
 	if wilayahID == 0 && errOSM == nil {
-		wilayah, err := utils.FindWilayahByNama(config.DB, namaWilayahOSM)
+		wilayah, err := utils.FindWilayahByNama(db, namaWilayahOSM)
 		if err == nil {
 			wilayahID = wilayah.ID
 		}
@@ -223,7 +229,7 @@ func CreateLaporan(c *gin.Context) {
 	}
 
 	var targetWilayah models.Wilayah
-	if err := config.DB.Where(
+	if err := db.Where(
 		"id = ? AND deleted_at IS NULL",
 		wilayahID,
 	).First(&targetWilayah).Error; err != nil {
@@ -242,57 +248,36 @@ func CreateLaporan(c *gin.Context) {
 		jenisJalan = "belum_pasti"
 	}
 
-	imageURL, err := LaporanUploader(fileHeader)
+	scope := utils.MediaScope{Purpose: utils.ReportPhoto, Owner: userID}
+	imageURL, err := LaporanUploader(c.Request.Context(), fileHeader, scope)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
+		c.JSON(utils.CloudinaryUploadStatus(err), gin.H{
 			"status":  "error",
 			"message": "Gagal upload foto",
 		})
 		return
 	}
 
-	var aiConfidence *float64
-	if confStr := strings.TrimSpace(c.PostForm("ai_confidence")); confStr != "" {
-		if confVal, err := strconv.ParseFloat(confStr, 64); err == nil && !math.IsNaN(confVal) && !math.IsInf(confVal, 0) {
-			if confVal >= 0 && confVal <= 1.0 {
-				aiConfidence = &confVal
-			}
-		}
-	}
-
-	// Estimasi severity otomatis hanya diterima jika AI confidence >= 85%
-	// dan nilainya valid; selain itu tetap 'belum_dinilai' untuk dicek admin.
-	severity := "belum_dinilai"
-	if aiConfidence != nil && *aiConfidence >= 0.85 {
-		switch strings.ToLower(strings.TrimSpace(c.PostForm("severity"))) {
-		case "ringan", "sedang", "berat":
-			severity = strings.ToLower(strings.TrimSpace(c.PostForm("severity")))
-		}
-	}
-
-	aiModel := strings.TrimSpace(c.PostForm("ai_model"))
-	if len(aiModel) > 100 {
-		aiModel = aiModel[:100]
-	}
-
 	laporan := models.LaporanKerusakan{
-		UserID:        userID,
-		Judul:         judul,
-		JenisJalan:    jenisJalan,
-		WilayahID:     wilayahID,
-		Deskripsi:     deskripsi,
-		Latitude:      lat,
-		Longitude:     lng,
-		ImageURL:      imageURL,
-		TipeKerusakan: tipeKerusakan,
-		Severity:      severity,
-		AIModel:       aiModel,
-		AIConfidence:  aiConfidence,
-		Status:        "menunggu",
+		UserID:                     userID,
+		Judul:                      judul,
+		JenisJalan:                 jenisJalan,
+		WilayahID:                  wilayahID,
+		Deskripsi:                  deskripsi,
+		Latitude:                   lat,
+		Longitude:                  lng,
+		ImageURL:                   imageURL,
+		TipeKerusakan:              tipeKerusakan,
+		SeverityVerificationStatus: models.SeverityPending,
+		ReportAI:                   ai,
+		Status:                     "menunggu",
 	}
 
-	if err := config.DB.Create(&laporan).Error; err != nil {
-		_ = utils.DeleteCloudinary(imageURL)
+	if err := db.Create(&laporan).Error; err != nil {
+		var linked int64
+		if db.Model(&models.LaporanKerusakan{}).Where("image_url = ?", imageURL).Count(&linked).Error == nil && linked == 0 {
+			_ = LaporanDeleter(imageURL, scope)
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"status":  "error",
 			"message": "Gagal menyimpan laporan",
@@ -300,7 +285,7 @@ func CreateLaporan(c *gin.Context) {
 		return
 	}
 
-	config.DB.
+	db.
 		Preload("User").
 		Preload("Wilayah").
 		First(&laporan, laporan.ID)
@@ -532,6 +517,42 @@ func GetRiwayatLaporan(c *gin.Context) {
 	})
 }
 
+type MapMarkerResponse struct {
+	ID            uint    `json:"id"`
+	Latitude      float64 `json:"latitude"`
+	Longitude     float64 `json:"longitude"`
+	TipeKerusakan string  `json:"tipe_kerusakan"`
+	Status        string  `json:"status"`
+	Severity      *string `json:"severity"`
+	JenisJalan    string  `json:"jenis_jalan"`
+	WilayahNama   string  `json:"wilayah_nama"`
+}
+
+func publicDamageCategory(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "retak buaya":
+		return "Retak Buaya"
+	case "retak tepi":
+		return "Retak Tepi"
+	case "retak memanjang":
+		return "Retak Memanjang"
+	case "tambalan":
+		return "Tambalan"
+	case "lubang", "lubang jalan":
+		return "Lubang Jalan"
+	case "jalan bergelombang":
+		return "Jalan Bergelombang"
+	case "retak melintang":
+		return "Retak Melintang"
+	case "retak":
+		return "Retak"
+	case "amblas":
+		return "Amblas"
+	default:
+		return "Kerusakan jalan"
+	}
+}
+
 func GetAllLaporanPeta(c *gin.Context) {
 	userIDVal, exists := c.Get("user_id")
 	if !exists {
@@ -568,27 +589,30 @@ func GetAllLaporanPeta(c *gin.Context) {
 		return
 	}
 
-	query := config.DB.Model(&models.LaporanKerusakan{}).
-		Preload("User").
-		Preload("Wilayah").
-		Where("deleted_at IS NULL")
+	// Apply publication policy before loading records. A requested status can
+	// narrow the public set, while omitting it still returns public markers only.
+	query := config.DB.WithContext(c.Request.Context()).Table("laporan_kerusakan").
+		Select(`laporan_kerusakan.id, latitude, longitude, tipe_kerusakan, status,
+			CASE WHEN severity_verification_status = 'verified' THEN severity END AS severity,
+			jenis_jalan, COALESCE(wilayah.nama, '') AS wilayah_nama`).
+		Joins("LEFT JOIN wilayah ON wilayah.id = laporan_kerusakan.wilayah_id AND wilayah.deleted_at IS NULL").
+		Where("laporan_kerusakan.deleted_at IS NULL").
+		Where("laporan_kerusakan.status IN ?", []string{"proses", "selesai"})
 
-	if status := strings.ToLower(strings.TrimSpace(c.Query("status"))); status != "" {
-		query = query.Where("status = ?", status)
+	if status := strings.ToLower(strings.TrimSpace(c.Query("status"))); status != "" && status != "all" {
+		query = query.Where("laporan_kerusakan.status = ?", status)
 	}
-
 	if jenisJalan := strings.ToLower(strings.TrimSpace(c.Query("jenis_jalan"))); jenisJalan != "" && jenisJalan != "all" {
-		query = query.Where("jenis_jalan = ?", jenisJalan)
+		query = query.Where("laporan_kerusakan.jenis_jalan = ?", jenisJalan)
 	}
-
 	if wilayahIDStr := strings.TrimSpace(c.Query("wilayah_id")); wilayahIDStr != "" {
 		if wID, err := strconv.ParseUint(wilayahIDStr, 10, 32); err == nil && wID > 0 {
-			query = query.Where("wilayah_id = ?", uint(wID))
+			query = query.Where("laporan_kerusakan.wilayah_id = ?", uint(wID))
 		}
 	}
 
-	var listLaporan []models.LaporanKerusakan
-	if err := query.Find(&listLaporan).Error; err != nil {
+	var markers []MapMarkerResponse
+	if err := query.Order("laporan_kerusakan.id ASC").Scan(&markers).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"status":  "error",
 			"message": "Gagal mengambil data laporan untuk peta",
@@ -596,12 +620,16 @@ func GetAllLaporanPeta(c *gin.Context) {
 		return
 	}
 
-	responseData := make([]LaporanResponse, 0)
-	for _, lap := range listLaporan {
-		if !utils.IsValidCoordinate(lap.Latitude, lap.Longitude) {
-			continue
+	responseData := make([]MapMarkerResponse, 0, len(markers))
+	for _, marker := range markers {
+		if (marker.Status == "proses" || marker.Status == "selesai") &&
+			utils.IsValidCoordinate(marker.Latitude, marker.Longitude) {
+			marker.TipeKerusakan = publicDamageCategory(marker.TipeKerusakan)
+			if marker.Severity != nil && !models.ValidSeverity(*marker.Severity) {
+				marker.Severity = nil
+			}
+			responseData = append(responseData, marker)
 		}
-		responseData = append(responseData, FormatLaporanToResponse(lap))
 	}
 
 	c.JSON(http.StatusOK, gin.H{

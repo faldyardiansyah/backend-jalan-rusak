@@ -19,6 +19,9 @@ const (
 	MaxChatAttachmentSizeBytes = 5 * 1024 * 1024 // 5 MB
 )
 
+var chatAttachmentUploader = utils.UploadCloudinary
+var chatAttachmentDeleter = utils.DeleteCloudinary
+
 var allowedMimeTypes = map[string]bool{
 	"image/jpeg": true,
 	"image/png":  true,
@@ -32,34 +35,36 @@ type LampiranBalasan struct {
 }
 
 type ChatResponse struct {
-	ID                 uint             `json:"id"`
-	LaporanKerusakanID uint             `json:"laporan_kerusakan_id"`
-	UserID             uint             `json:"user_id"`
-	User               models.User      `json:"user"`
-	Pesan              string           `json:"pesan"`
-	WaktuKirim         string           `json:"waktu_kirim"`
-	AdminID            *uint            `json:"admin_id"`
-	Admin              *models.User     `json:"admin,omitempty"`
-	Balasan            *string          `json:"balasan"`
-	WaktuBalas         string           `json:"waktu_balas"`
-	LampiranBalasan    *LampiranBalasan `json:"lampiran_balasan,omitempty"`
-	LampiranBalasanURL *string          `json:"lampiran_balasan_url,omitempty"`
+	ID                   uint             `json:"id"`
+	LaporanKerusakanID   uint             `json:"laporan_kerusakan_id"`
+	UserID               uint             `json:"user_id"`
+	User                 models.User      `json:"user"`
+	Pesan                string           `json:"pesan"`
+	WaktuKirim           string           `json:"waktu_kirim"`
+	AdminID              *uint            `json:"admin_id"`
+	Admin                *models.User     `json:"admin,omitempty"`
+	Balasan              *string          `json:"balasan"`
+	WaktuBalas           string           `json:"waktu_balas"`
+	LampiranBalasan      *LampiranBalasan `json:"lampiran_balasan,omitempty"`
+	LampiranBalasanURL   *string          `json:"lampiran_balasan_url,omitempty"`
+	MenungguBalasanAdmin bool             `json:"menunggu_balasan_admin"`
 }
 
 type AdminInboxItem struct {
-	LaporanID            uint   `json:"laporan_id"`
-	JudulLaporan         string `json:"judul_laporan"`
-	JenisJalan           string `json:"jenis_jalan"`
-	StatusLaporan        string `json:"status_laporan"`
-	WilayahID            uint   `json:"wilayah_id"`
-	NamaWilayah          string `json:"nama_wilayah"`
-	UserID               uint   `json:"user_id"`
-	NamaWarga            string `json:"nama_warga"`
-	ProfilePhoto         string `json:"profile_photo"`
-	IsiPesanTerakhir     string `json:"isi_pesan_terakhir"`
-	WaktuPesanTerakhir   string `json:"waktu_pesan_terakhir"`
-	MenungguBalasanAdmin bool   `json:"menunggu_balasan_admin"`
-	TotalPesan           int    `json:"total_pesan"`
+	LaporanID                  uint   `json:"laporan_id"`
+	JudulLaporan               string `json:"judul_laporan"`
+	JenisJalan                 string `json:"jenis_jalan"`
+	StatusLaporan              string `json:"status_laporan"`
+	WilayahID                  uint   `json:"wilayah_id"`
+	NamaWilayah                string `json:"nama_wilayah"`
+	UserID                     uint   `json:"user_id"`
+	NamaWarga                  string `json:"nama_warga"`
+	ProfilePhoto               string `json:"profile_photo"`
+	IsiPesanTerakhir           string `json:"isi_pesan_terakhir"`
+	WaktuPesanTerakhir         string `json:"waktu_pesan_terakhir"`
+	MenungguBalasanAdmin       bool   `json:"menunggu_balasan_admin"`
+	JumlahPesanMenungguBalasan int    `json:"jumlah_pesan_menunggu_balasan"`
+	TotalPesan                 int    `json:"total_pesan"`
 }
 
 func FormatChatToResponse(chat models.RiwayatChat) ChatResponse {
@@ -87,18 +92,19 @@ func FormatChatToResponse(chat models.RiwayatChat) ChatResponse {
 	}
 
 	return ChatResponse{
-		ID:                 chat.ID,
-		LaporanKerusakanID: chat.LaporanKerusakanID,
-		UserID:             chat.UserID,
-		User:               chat.User,
-		Pesan:              chat.Pesan,
-		WaktuKirim:         utils.FormatTanggalIndo(&chat.CreatedAt),
-		AdminID:            chat.AdminID,
-		Admin:              chat.Admin,
-		Balasan:            chat.Balasan,
-		WaktuBalas:         waktuBalas,
-		LampiranBalasan:    lampiran,
-		LampiranBalasanURL: chat.LampiranBalasanURL,
+		ID:                   chat.ID,
+		LaporanKerusakanID:   chat.LaporanKerusakanID,
+		UserID:               chat.UserID,
+		User:                 chat.User,
+		Pesan:                chat.Pesan,
+		WaktuKirim:           utils.FormatTanggalIndo(&chat.CreatedAt),
+		AdminID:              chat.AdminID,
+		Admin:                chat.Admin,
+		Balasan:              chat.Balasan,
+		WaktuBalas:           waktuBalas,
+		LampiranBalasan:      lampiran,
+		LampiranBalasanURL:   chat.LampiranBalasanURL,
+		MenungguBalasanAdmin: (chat.Balasan == nil || *chat.Balasan == "") && lampiran == nil,
 	}
 }
 
@@ -214,15 +220,30 @@ func GetChatByLaporanID(c *gin.Context) {
 		return
 	}
 
-	responseData := make([]ChatResponse, 0)
-	for _, chat := range listChat {
-		responseData = append(responseData, FormatChatToResponse(chat))
+	var replies []models.RiwayatChatBalasan
+	if len(listChat) > 0 {
+		chatIDs := make([]uint, 0, len(listChat))
+		for _, chat := range listChat {
+			chatIDs = append(chatIDs, chat.ID)
+		}
+		if err := config.DB.WithContext(c.Request.Context()).Preload("Sender").
+			Where("chat_id IN ?", chatIDs).Find(&replies).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": "Gagal mengambil balasan chat"})
+			return
+		}
+		if err := loadCitizenChatAttachments(c.Request.Context(), chatIDs, listChat); err != nil {
+			chatAttachmentError(c, http.StatusInternalServerError, "Gagal mengambil lampiran chat")
+			return
+		}
 	}
 
+	responseData, messages := buildChatHistory(laporan.ID, listChat, replies)
+
 	c.JSON(http.StatusOK, gin.H{
-		"status":  "success",
-		"message": "Riwayat chat berhasil diambil",
-		"data":    responseData,
+		"status":   "success",
+		"message":  "Riwayat chat berhasil diambil",
+		"data":     responseData,
+		"messages": messages,
 	})
 }
 
@@ -250,32 +271,11 @@ func SendPesanWarga(c *gin.Context) {
 		return
 	}
 
-	var input struct {
-		Pesan string `json:"pesan" binding:"required"`
+	input, ok := readCitizenChatInput(c)
+	if form := c.Request.MultipartForm; form != nil {
+		defer form.RemoveAll()
 	}
-
-	if err := c.ShouldBindJSON(&input); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"status":  "error",
-			"message": "Pesan tidak boleh kosong",
-		})
-		return
-	}
-
-	trimmedPesan := strings.TrimSpace(input.Pesan)
-	if trimmedPesan == "" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"status":  "error",
-			"message": "Pesan tidak boleh hanya berisi spasi kosong",
-		})
-		return
-	}
-
-	if len(trimmedPesan) > 1000 {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"status":  "error",
-			"message": "Pesan terlalu panjang (maksimal 1000 karakter)",
-		})
+	if !ok {
 		return
 	}
 
@@ -307,23 +307,17 @@ func SendPesanWarga(c *gin.Context) {
 	newChat := models.RiwayatChat{
 		LaporanKerusakanID: laporan.ID,
 		UserID:             userID,
-		Pesan:              trimmedPesan,
+		Pesan:              input.text,
 	}
 
-	if err := config.DB.Create(&newChat).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"status":  "error",
-			"message": "Gagal mengirim pesan",
-		})
+	if !persistCitizenChat(c, &newChat, input) {
 		return
 	}
 
-	if err := config.DB.Preload("User").First(&newChat, newChat.ID).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"status":  "error",
-			"message": "Gagal memuat pesan yang dikirim",
-		})
-		return
+	// A profile read failure after commit must not make a successful send look retryable.
+	var saved models.RiwayatChat
+	if config.DB.WithContext(c.Request.Context()).Preload("User").First(&saved, newChat.ID).Error == nil {
+		newChat.User = saved.User
 	}
 
 	KirimNotifikasiChatWarga(laporan)
@@ -421,6 +415,7 @@ func ReplyPesanAdmin(c *gin.Context) {
 	var uploadedURL string
 	var mimeType string
 	var fileName string
+	scope := utils.MediaScope{Purpose: utils.AdminChatAttachment, Owner: laporan.ID}
 
 	if hasFile {
 		if err := utils.ValidateImageFile(fileHeader); err != nil {
@@ -443,55 +438,44 @@ func ReplyPesanAdmin(c *gin.Context) {
 		fileName = filepath.Base(fileHeader.Filename)
 
 		var errUpload error
-		uploadedURL, errUpload = utils.UploadCloudinary(fileHeader)
+		uploadedURL, errUpload = chatAttachmentUploader(c.Request.Context(), fileHeader, scope)
 		if errUpload != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": "Gagal mengunggah lampiran gambar ke server"})
+			c.JSON(utils.CloudinaryUploadStatus(errUpload), gin.H{"status": "error", "message": "Gagal mengunggah lampiran gambar ke server"})
 			return
 		}
 	}
 
-	oldAttachmentURL := ""
-	if chat.LampiranBalasanURL != nil {
-		oldAttachmentURL = *chat.LampiranBalasanURL
+	reply := models.RiwayatChatBalasan{
+		ChatID: chat.ID, SenderID: adminID, RecipientID: laporan.UserID,
+		Pesan: trimmedBalasan, LampiranURL: uploadedURL, LampiranNama: fileName,
+		LampiranMimeType: mimeType,
 	}
-
-	now := time.Now()
-	chat.AdminID = &adminID
-	if trimmedBalasan != "" {
-		chat.Balasan = &trimmedBalasan
-	}
-	chat.DibalasAt = &now
-
-	if hasFile && uploadedURL != "" {
-		chat.LampiranBalasanURL = &uploadedURL
-		chat.LampiranBalasanNama = &fileName
-		chat.LampiranBalasanMimeType = &mimeType
-	}
-
-	if err := config.DB.Save(&chat).Error; err != nil {
-		if hasFile && uploadedURL != "" {
-			_ = utils.DeleteCloudinary(uploadedURL)
+	if err := config.DB.WithContext(c.Request.Context()).Create(&reply).Error; err != nil {
+		if uploadedURL != "" {
+			var linked int64
+			if config.DB.Model(&models.RiwayatChatBalasan{}).Where("lampiran_url = ?", uploadedURL).Count(&linked).Error == nil && linked == 0 {
+				_ = chatAttachmentDeleter(uploadedURL, scope)
+			}
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": "Gagal menyimpan balasan chat"})
 		return
 	}
 
-	// Clean up overwritten old attachment from Cloudinary if successfully replaced
-	if hasFile && oldAttachmentURL != "" && oldAttachmentURL != uploadedURL {
-		_ = utils.DeleteCloudinary(oldAttachmentURL)
-	}
-
-	if err := config.DB.Preload("User").Preload("Admin").First(&chat, chat.ID).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": "Gagal memuat balasan chat"})
-		return
-	}
-
 	KirimNotifikasiBalasanAdmin(laporan)
 
+	// Preserve the reply response for existing clients. This projection never
+	// updates the original database row.
+	chat.AdminID = &adminID
+	chat.Balasan = &trimmedBalasan
+	chat.DibalasAt = &reply.CreatedAt
+	chat.LampiranBalasanURL = &uploadedURL
+	chat.LampiranBalasanNama = &fileName
+	chat.LampiranBalasanMimeType = &mimeType
 	c.JSON(http.StatusOK, gin.H{
-		"status":  "success",
-		"message": "Balasan berhasil dikirim oleh Admin",
-		"data":    FormatChatToResponse(chat),
+		"status":        "success",
+		"message":       "Balasan berhasil dikirim oleh Admin",
+		"data":          FormatChatToResponse(chat),
+		"message_event": appendedChatMessage(laporan.ID, reply),
 	})
 }
 
@@ -509,7 +493,8 @@ func GetAdminInbox(c *gin.Context) {
 		return
 	}
 
-	query := config.DB.Table("riwayat_chat").
+	db := config.DB.WithContext(c.Request.Context())
+	query := db.Table("riwayat_chat").
 		Joins("JOIN laporan_kerusakan ON laporan_kerusakan.id = riwayat_chat.laporan_kerusakan_id").
 		Where("riwayat_chat.deleted_at IS NULL").
 		Where("laporan_kerusakan.deleted_at IS NULL")
@@ -517,7 +502,7 @@ func GetAdminInbox(c *gin.Context) {
 	switch roleStr {
 	case string(models.RoleAdminPemdes):
 		var adminUser models.User
-		if err := config.DB.First(&adminUser, userID).Error; err != nil {
+		if err := db.First(&adminUser, userID).Error; err != nil {
 			c.JSON(http.StatusNotFound, gin.H{
 				"status":  "error",
 				"message": "Data admin tidak ditemukan",
@@ -534,7 +519,7 @@ func GetAdminInbox(c *gin.Context) {
 		query = query.Where("laporan_kerusakan.wilayah_id = ? AND laporan_kerusakan.jenis_jalan = ?", *adminUser.WilayahID, "desa")
 
 	case string(models.RoleAdminPu):
-		query = query.Where("laporan_kerusakan.jenis_jalan IN ?", []string{"kabupaten", "provinsi", "nasional"})
+		query = utils.ScopeAdminPUChat(query, userID)
 
 	case string(models.RoleSuperAdmin):
 		// Superadmin melihat seluruh percakapan
@@ -547,8 +532,51 @@ func GetAdminInbox(c *gin.Context) {
 		return
 	}
 
-	var reportIDs []uint
-	if err := query.Distinct("riwayat_chat.laporan_kerusakan_id").Pluck("riwayat_chat.laporan_kerusakan_id", &reportIDs).Error; err != nil {
+	// Keep aggregation in the database instead of loading every message in the inbox.
+	chatSummary := query.Select(`
+		riwayat_chat.laporan_kerusakan_id,
+		COUNT(*) AS total_pesan,
+		SUM(CASE WHEN LENGTH(riwayat_chat.balasan) > 0 OR LENGTH(riwayat_chat.lampiran_balasan_url) > 0
+			OR EXISTS (SELECT 1 FROM riwayat_chat_balasan WHERE chat_id = riwayat_chat.id)
+			THEN 0 ELSE 1 END) AS jumlah_pesan_menunggu_balasan`).
+		Group("riwayat_chat.laporan_kerusakan_id")
+	latestChat := db.Table("riwayat_chat").Select("id").
+		Where("laporan_kerusakan_id = laporan_kerusakan.id AND deleted_at IS NULL").
+		Order("CASE WHEN LENGTH(balasan) > 0 OR LENGTH(lampiran_balasan_url) > 0 THEN COALESCE(dibalas_at, created_at) ELSE created_at END DESC, id DESC").Limit(1)
+	latestReply := db.Table("riwayat_chat_balasan AS reply").Select("reply.id").
+		Joins("JOIN riwayat_chat AS parent ON parent.id = reply.chat_id AND parent.deleted_at IS NULL").
+		Where("parent.laporan_kerusakan_id = laporan_kerusakan.id").
+		Order("reply.created_at DESC, reply.id DESC").Limit(1)
+
+	var rows []struct {
+		AdminInboxItem
+		Pesan              string
+		CreatedAt          *time.Time
+		Balasan            *string
+		DibalasAt          *time.Time
+		LampiranBalasanURL *string
+		ReplyText          *string
+		ReplyAt            *time.Time
+	}
+	if err := db.Table("laporan_kerusakan").
+		Select(`laporan_kerusakan.id AS laporan_id, laporan_kerusakan.judul AS judul_laporan,
+			laporan_kerusakan.jenis_jalan, laporan_kerusakan.status AS status_laporan,
+			laporan_kerusakan.wilayah_id, COALESCE(wilayah.nama, '') AS nama_wilayah,
+			laporan_kerusakan.user_id, COALESCE(user.name, '') AS nama_warga,
+			COALESCE(user.profile_photo, '') AS profile_photo,
+			chat_summary.total_pesan, chat_summary.jumlah_pesan_menunggu_balasan,
+			CASE WHEN last_chat.pesan = '' AND last_image.chat_id IS NOT NULL
+				THEN 'Lampiran gambar' ELSE last_chat.pesan END AS pesan,
+			last_chat.created_at, last_chat.balasan,
+			last_chat.dibalas_at, last_chat.lampiran_balasan_url,
+			last_reply.pesan AS reply_text, last_reply.created_at AS reply_at`).
+		Joins("JOIN (?) AS chat_summary ON chat_summary.laporan_kerusakan_id = laporan_kerusakan.id", chatSummary).
+		Joins("JOIN riwayat_chat AS last_chat ON last_chat.id = (?)", latestChat).
+		Joins("LEFT JOIN riwayat_chat_lampiran_warga AS last_image ON last_image.chat_id = last_chat.id").
+		Joins("LEFT JOIN riwayat_chat_balasan AS last_reply ON last_reply.id = (?)", latestReply).
+		Joins("LEFT JOIN user ON user.id = laporan_kerusakan.user_id AND user.deleted_at IS NULL").
+		Joins("LEFT JOIN wilayah ON wilayah.id = laporan_kerusakan.wilayah_id AND wilayah.deleted_at IS NULL").
+		Order("laporan_kerusakan.id ASC").Scan(&rows).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"status":  "error",
 			"message": "Gagal mengambil daftar percakapan",
@@ -556,93 +584,33 @@ func GetAdminInbox(c *gin.Context) {
 		return
 	}
 
-	inboxList := make([]AdminInboxItem, 0)
-	if len(reportIDs) == 0 {
-		c.JSON(http.StatusOK, gin.H{
-			"status":  "success",
-			"message": "Daftar percakapan berhasil diambil",
-			"data":    inboxList,
-		})
-		return
-	}
-
-	var reports []models.LaporanKerusakan
-	if err := config.DB.Preload("User").Preload("Wilayah").Where("id IN ?", reportIDs).Find(&reports).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"status":  "error",
-			"message": "Gagal mengambil detail laporan percakapan",
-		})
-		return
-	}
-
-	var allChats []models.RiwayatChat
-	if err := config.DB.Where("laporan_kerusakan_id IN ? AND deleted_at IS NULL", reportIDs).Order("created_at ASC").Find(&allChats).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"status":  "error",
-			"message": "Gagal mengambil riwayat pesan",
-		})
-		return
-	}
-
-	chatsByReport := make(map[uint][]models.RiwayatChat)
-	for _, ch := range allChats {
-		chatsByReport[ch.LaporanKerusakanID] = append(chatsByReport[ch.LaporanKerusakanID], ch)
-	}
-
-	for _, rep := range reports {
-		repChats := chatsByReport[rep.ID]
-		if len(repChats) == 0 {
-			continue
-		}
-
-		totalPesan := len(repChats)
-		lastChat := repChats[totalPesan-1]
-
-		isiPesanTerakhir := lastChat.Pesan
-		waktuPesanTerakhir := utils.FormatTanggalIndo(&lastChat.CreatedAt)
-		hasBalasanText := lastChat.Balasan != nil && *lastChat.Balasan != ""
-		hasBalasanAttachment := lastChat.LampiranBalasanURL != nil && *lastChat.LampiranBalasanURL != ""
-
+	inboxList := make([]AdminInboxItem, 0, len(rows))
+	for _, row := range rows {
+		item := row.AdminInboxItem
+		item.MenungguBalasanAdmin = item.JumlahPesanMenungguBalasan > 0
+		item.IsiPesanTerakhir = row.Pesan
+		lastAt := row.CreatedAt
+		hasBalasanText := row.Balasan != nil && *row.Balasan != ""
+		hasBalasanAttachment := row.LampiranBalasanURL != nil && *row.LampiranBalasanURL != ""
 		if hasBalasanText || hasBalasanAttachment {
-			if lastChat.DibalasAt != nil {
-				waktuPesanTerakhir = utils.FormatTanggalIndo(lastChat.DibalasAt)
+			if row.DibalasAt != nil {
+				lastAt = row.DibalasAt
 			}
 			if hasBalasanText {
-				isiPesanTerakhir = *lastChat.Balasan
+				item.IsiPesanTerakhir = *row.Balasan
 			} else {
-				isiPesanTerakhir = "📎 Lampiran gambar"
+				item.IsiPesanTerakhir = "📎 Lampiran gambar"
 			}
 		}
-
-		menungguBalasan := false
-		for _, ch := range repChats {
-			chatAnswered := (ch.Balasan != nil && *ch.Balasan != "") || (ch.LampiranBalasanURL != nil && *ch.LampiranBalasanURL != "")
-			if !chatAnswered {
-				menungguBalasan = true
-				break
+		if row.ReplyAt != nil && (lastAt == nil || !row.ReplyAt.Before(*lastAt)) {
+			lastAt = row.ReplyAt
+			item.IsiPesanTerakhir = "Lampiran gambar"
+			if row.ReplyText != nil && *row.ReplyText != "" {
+				item.IsiPesanTerakhir = *row.ReplyText
 			}
 		}
-
-		namaWilayah := ""
-		if rep.Wilayah.Nama != "" {
-			namaWilayah = rep.Wilayah.Nama
-		}
-
-		inboxList = append(inboxList, AdminInboxItem{
-			LaporanID:            rep.ID,
-			JudulLaporan:         rep.Judul,
-			JenisJalan:           rep.JenisJalan,
-			StatusLaporan:        rep.Status,
-			WilayahID:            rep.WilayahID,
-			NamaWilayah:          namaWilayah,
-			UserID:               rep.UserID,
-			NamaWarga:            rep.User.Name,
-			ProfilePhoto:         rep.User.ProfilePhoto,
-			IsiPesanTerakhir:     isiPesanTerakhir,
-			WaktuPesanTerakhir:   waktuPesanTerakhir,
-			MenungguBalasanAdmin: menungguBalasan,
-			TotalPesan:           totalPesan,
-		})
+		item.WaktuPesanTerakhir = utils.FormatTanggalIndo(lastAt)
+		inboxList = append(inboxList, item)
 	}
 
 	c.JSON(http.StatusOK, gin.H{

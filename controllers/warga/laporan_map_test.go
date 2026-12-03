@@ -171,12 +171,16 @@ func TestWargaMap_PrivacyHardening_NoSensitiveDataLeakage(t *testing.T) {
 		Status:        "menunggu",
 	}
 
-	respItem := FormatLaporanToResponse(lapWithUser)
+	respItem := MapMarkerResponse{
+		ID: lapWithUser.ID, Latitude: lapWithUser.Latitude, Longitude: lapWithUser.Longitude,
+		TipeKerusakan: publicDamageCategory(lapWithUser.TipeKerusakan), Status: "proses",
+		JenisJalan: "desa", WilayahNama: "Sukaurip",
+	}
 
 	wrapper := gin.H{
 		"status":  "success",
 		"message": "Semua laporan berhasil diambil",
-		"data":    []LaporanResponse{respItem},
+		"data":    []MapMarkerResponse{respItem},
 	}
 
 	b, err := json.Marshal(wrapper)
@@ -198,6 +202,14 @@ func TestWargaMap_PrivacyHardening_NoSensitiveDataLeakage(t *testing.T) {
 		`rahasia@roadis.local`,
 		`08123456789`,
 		`Warga Rahasia`,
+		`"user_id"`,
+		`"judul"`,
+		`"deskripsi"`,
+		`"image_url"`,
+		`"foto_bukti"`,
+		`"catatan_admin"`,
+		`"waktu_laporan"`,
+		`"ai_confidence"`,
 	}
 
 	for _, field := range forbiddenSensitiveFields {
@@ -209,15 +221,11 @@ func TestWargaMap_PrivacyHardening_NoSensitiveDataLeakage(t *testing.T) {
 	// B. FUNCTIONAL ASSERTIONS: Field fungsional peta MUST EXIST
 	requiredFunctionalFields := []string{
 		`"id":10`,
-		`"user_id":5`,
-		`"judul":"Jalan Berlubang di Sukaurip"`,
-		`"deskripsi":"Lubang cukup dalam di pertigaan"`,
 		`"latitude":-6.34`,
 		`"longitude":108.33`,
-		`"image_url":"https://example.com/jalan.jpg"`,
-		`"tipe_kerusakan":"Lubang"`,
-		`"status":"menunggu"`,
-		`"waktu_laporan"`,
+		`"tipe_kerusakan":"Lubang Jalan"`,
+		`"status":"proses"`,
+		`"wilayah_nama":"Sukaurip"`,
 	}
 
 	for _, reqField := range requiredFunctionalFields {
@@ -266,7 +274,7 @@ func TestWargaMap_HTTP_PrivacyAndAuthorization(t *testing.T) {
 		Longitude:     108.3344,
 		ImageURL:      "https://example.com/test.jpg",
 		TipeKerusakan: "retak",
-		Status:        "menunggu",
+		Status:        "proses",
 	}
 	config.DB.Create(&testLaporan)
 	defer config.DB.Unscoped().Delete(&testLaporan)

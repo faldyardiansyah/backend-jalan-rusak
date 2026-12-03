@@ -2,200 +2,216 @@ package utils
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
-	"os"
+	"net/url"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/cloudinary/cloudinary-go/v2"
+	"backend-jalan-rusak/config"
+
+	"github.com/cloudinary/cloudinary-go/v2/api"
 	"github.com/cloudinary/cloudinary-go/v2/api/uploader"
 )
 
-const (
-	// MaxUploadImageSizeBytes adalah batas maksimal ukuran file upload gambar (5 MB)
-	MaxUploadImageSizeBytes = 5 * 1024 * 1024
-)
+const MaxUploadImageSizeBytes = 5 * 1024 * 1024
+const cloudinaryTimeout = 10 * time.Second
 
-var allowedImageExtensions = map[string]bool{
-	".jpg":  true,
-	".jpeg": true,
-	".png":  true,
-	".webp": true,
+var imageMIMEByExtension = map[string]string{
+	".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp",
 }
 
-var allowedImageMIMEs = map[string]bool{
-	"image/jpeg": true,
-	"image/png":  true,
-	"image/webp": true,
-}
-
-// ValidateImageFile memvalidasi ukuran file, whitelist ekstensi, dan MIME type berbasis byte sniffing.
+// ValidateImageFile checks size and that the filename and sniffed content agree.
 func ValidateImageFile(fileHeader *multipart.FileHeader, maxSizeBytes ...int64) error {
 	if fileHeader == nil {
 		return errors.New("File tidak ditemukan")
 	}
-
 	maxSize := int64(MaxUploadImageSizeBytes)
 	if len(maxSizeBytes) > 0 && maxSizeBytes[0] > 0 {
 		maxSize = maxSizeBytes[0]
 	}
-
-	if fileHeader.Size == 0 {
+	if fileHeader.Size <= 0 {
 		return errors.New("File tidak boleh kosong")
 	}
-
 	if fileHeader.Size > maxSize {
 		return fmt.Errorf("Ukuran file melebihi batas maksimal (%d MB)", maxSize/(1024*1024))
 	}
-
-	ext := strings.ToLower(filepath.Ext(fileHeader.Filename))
-	if !allowedImageExtensions[ext] {
+	mime := imageMIMEByExtension[strings.ToLower(filepath.Ext(fileHeader.Filename))]
+	if mime == "" {
 		return errors.New("Ekstensi file tidak didukung. Format yang diizinkan: JPG, PNG, WEBP")
 	}
-
 	file, err := fileHeader.Open()
 	if err != nil {
 		return errors.New("Gagal membaca file")
 	}
 	defer file.Close()
 
-	buffer := make([]byte, 512)
-	n, err := file.Read(buffer)
-	if err != nil && err != io.EOF {
+	var buffer [512]byte
+	n, err := io.ReadFull(file, buffer[:])
+	if n == 0 || (err != nil && err != io.ErrUnexpectedEOF) {
 		return errors.New("Gagal membaca konten file")
 	}
-	if n == 0 {
-		return errors.New("File kosong atau tidak dapat dibaca")
+	if http.DetectContentType(buffer[:n]) != mime {
+		return errors.New("Tipe file tidak valid atau tidak sesuai dengan ekstensi gambar")
 	}
-
-	detectedMIME := http.DetectContentType(buffer[:n])
-	detectedMIME = strings.Split(detectedMIME, ";")[0]
-	detectedMIME = strings.TrimSpace(detectedMIME)
-
-	if !allowedImageMIMEs[detectedMIME] {
-		return errors.New("Tipe file tidak valid. Format yang didukung: image/jpeg, image/png, image/webp")
-	}
-
 	return nil
 }
 
-// buat upload file ke Cloudinary dan mengembalikan URL
-func UploadCloudinary(fileHeader *multipart.FileHeader) (string, error) {
-	return UploadCloudinaryWithFolder(fileHeader, "laporan_jalan")
+type MediaPurpose string
+
+const (
+	ReportPhoto         MediaPurpose = "report"
+	ProfileAvatar       MediaPurpose = "avatar"
+	RepairEvidence      MediaPurpose = "repair"
+	AdminChatAttachment MediaPurpose = "chat"
+)
+
+// MediaScope identifies the record owner. Reports use the submitting user until the new report has an ID.
+type MediaScope struct {
+	Purpose MediaPurpose
+	Owner   uint
 }
 
-// UploadAvatarCloudinary mengunggah file foto avatar ke Cloudinary dalam folder profile_avatars
-func UploadAvatarCloudinary(fileHeader *multipart.FileHeader) (string, error) {
-	return UploadCloudinaryWithFolder(fileHeader, "profile_avatars")
+func (scope MediaScope) prefix() string {
+	return "roadis/" + string(scope.Purpose) + "/" + strconv.FormatUint(uint64(scope.Owner), 10) + "/"
 }
 
-// UploadCloudinaryWithFolder mengunggah file ke Cloudinary pada folder spesifik
-func UploadCloudinaryWithFolder(fileHeader *multipart.FileHeader, folder string) (string, error) {
-	if err := ValidateImageFile(fileHeader); err != nil {
+type cloudinaryUploader interface {
+	Upload(context.Context, interface{}, uploader.UploadParams) (*uploader.UploadResult, error)
+	Destroy(context.Context, uploader.DestroyParams) (*uploader.DestroyResult, error)
+}
+
+var (
+	errCloudinaryUnavailable = errors.New("storage foto tidak tersedia")
+	errCloudinaryRequest     = errors.New("permintaan storage foto gagal")
+	errCloudinaryResponse    = errors.New("respons storage foto tidak valid")
+	cloudinaryAssetID        = regexp.MustCompile("^[0-9a-f]{32}$")
+	cloudinaryVersion        = regexp.MustCompile("^v[0-9]+$")
+)
+
+func UploadCloudinary(ctx context.Context, file *multipart.FileHeader, scope MediaScope) (string, error) {
+	if config.Cld == nil {
+		return "", errCloudinaryUnavailable
+	}
+	return uploadCloudinary(ctx, &config.Cld.Upload, config.Cld.Config.Cloud.CloudName, file, scope)
+}
+
+func uploadCloudinary(ctx context.Context, client cloudinaryUploader, cloud string, header *multipart.FileHeader, scope MediaScope) (string, error) {
+	if err := ValidateImageFile(header); err != nil {
 		return "", err
 	}
-	cloudName := os.Getenv("CLOUDINARY_CLOUD_NAME")
-	apiKey := os.Getenv("CLOUDINARY_API_KEY")
-	apiSecret := os.Getenv("CLOUDINARY_API_SECRET")
-
-	// Buat koneksi Cloudinary
-	cld, err := cloudinary.NewFromParams(
-		cloudName,
-		apiKey,
-		apiSecret,
-	)
+	if scope.Owner == 0 {
+		return "", errCloudinaryRequest
+	}
+	file, err := header.Open()
 	if err != nil {
-		return "", err
+		return "", errCloudinaryRequest
 	}
-
-	// Buka file
-	file, err := fileHeader.Open()
-	if err != nil {
-		return "", err
-	}
-
 	defer file.Close()
 
-	// Buat context dengan timeout 10 detik
-	ctx, cancel := context.WithTimeout(
-		context.Background(),
-		10*time.Second,
-	)
-	defer cancel()
-
-	// Upload ke Cloudinary
-	res, err := cld.Upload.Upload(
-		ctx,
-		file,
-		uploader.UploadParams{
-			Folder: folder,
-		},
-	)
-	if err != nil {
-		return "", err
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return "", errCloudinaryRequest
 	}
-
-	// Mengembalikan URL HTTPS dari Cloudinary
-	return res.SecureURL, nil
+	publicID := scope.prefix() + hex.EncodeToString(id[:])
+	ctx, cancel := context.WithTimeout(ctx, cloudinaryTimeout)
+	defer cancel()
+	overwrite := false
+	discardFilename := true
+	response, err := client.Upload(ctx, file, uploader.UploadParams{
+		PublicID: publicID, ResourceType: "image", Type: "upload",
+		Overwrite: &overwrite, DiscardOriginalFilename: &discardFilename,
+		AllowedFormats: api.CldAPIArray{"jpg", "jpeg", "png", "webp"},
+	})
+	if err != nil {
+		return "", safeCloudinaryError(err)
+	}
+	if response == nil || response.Error.Message != "" || response.PublicID != publicID ||
+		response.ResourceType != "image" || response.Type != "upload" || response.Overwritten ||
+		ownedCloudinaryID(response.SecureURL, cloud, scope) != publicID {
+		return "", errCloudinaryResponse
+	}
+	return response.SecureURL, nil
 }
 
-// ini itu buat ngedelete
-func DeleteCloudinary(fileURL string) error {
-	cloudName := os.Getenv("CLOUDINARY_CLOUD_NAME")
-	apiKey := os.Getenv("CLOUDINARY_API_KEY")
-	apiSecret := os.Getenv("CLOUDINARY_API_SECRET")
-
-	cld, err := cloudinary.NewFromParams(
-		cloudName,
-		apiKey,
-		apiSecret,
-	)
-	if err != nil {
-		return err
+// DeleteCloudinary leaves legacy, external and other owners' URLs intact.
+func DeleteCloudinary(fileURL string, scope MediaScope) error {
+	if config.Cld == nil {
+		return errCloudinaryUnavailable
 	}
+	return deleteCloudinary(&config.Cld.Upload, config.Cld.Config.Cloud.CloudName, fileURL, scope)
+}
 
-	publicID := ExtractPublicID(fileURL)
+func deleteCloudinary(client cloudinaryUploader, cloud, fileURL string, scope MediaScope) error {
+	publicID := ownedCloudinaryID(fileURL, cloud, scope)
 	if publicID == "" {
 		return nil
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), cloudinaryTimeout)
 	defer cancel()
-
-	// ini buat manggil api destroy
-	_, err = cld.Upload.Destroy(ctx, uploader.DestroyParams{
-		PublicID: publicID,
+	invalidate := true
+	response, err := client.Destroy(ctx, uploader.DestroyParams{
+		PublicID: publicID, Type: "upload", ResourceType: "image", Invalidate: &invalidate,
 	})
-
-	return err
+	if err != nil {
+		return safeCloudinaryError(err)
+	}
+	if response == nil || response.Error.Message != "" ||
+		(response.Result != "ok" && response.Result != "not found") {
+		return errCloudinaryResponse
+	}
+	return nil
 }
 
-func ExtractPublicID(url string) string {
-	parts := strings.Split(url, "/upload/")
-	if len(parts) < 2 {
+func ownedCloudinaryID(raw, cloud string, scope MediaScope) string {
+	if scope.Owner == 0 || cloud == "" || len(raw) > 255 {
 		return ""
 	}
-
-	fullPath := parts[1]
-
-	// ini hapus bagian versi yang kaya v1233
-	slashIndex := strings.Index(fullPath, "/")
-	if slashIndex != -1 {
-		potentialPath := fullPath[slashIndex+1:]
-
-		// hapus ekstentsi file
-		dotIndex := strings.LastIndex(potentialPath, ".")
-		if dotIndex != -1 {
-			potentialPath = potentialPath[:dotIndex]
-		}
-
-		return potentialPath
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme != "https" || parsed.Host != "res.cloudinary.com" ||
+		parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery ||
+		parsed.Fragment != "" || parsed.RawPath != "" {
+		return ""
 	}
+	path, ok := strings.CutPrefix(parsed.Path, "/"+cloud+"/image/upload/")
+	if !ok {
+		return ""
+	}
+	version, object, ok := strings.Cut(path, "/")
+	if !ok || !cloudinaryVersion.MatchString(version) {
+		return ""
+	}
+	extension := filepath.Ext(object)
+	publicID := strings.TrimSuffix(object, extension)
+	id, ok := strings.CutPrefix(publicID, scope.prefix())
+	if !ok || !cloudinaryAssetID.MatchString(id) || imageMIMEByExtension[extension] == "" {
+		return ""
+	}
+	return publicID
+}
 
-	return ""
+func safeCloudinaryError(err error) error {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return context.DeadlineExceeded
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	default:
+		return errCloudinaryRequest
+	}
+}
+
+func CloudinaryUploadStatus(err error) int {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return http.StatusGatewayTimeout
+	}
+	return http.StatusInternalServerError
 }

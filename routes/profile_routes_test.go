@@ -2,6 +2,7 @@ package routes_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"mime/multipart"
@@ -125,7 +126,7 @@ func TestHTTPIntegration_ProfileEndpoints(t *testing.T) {
 	t.Run("PUT /api/profile/avatar", func(t *testing.T) {
 		oldUploader := controllers.AvatarUploader
 		defer func() { controllers.AvatarUploader = oldUploader }()
-		controllers.AvatarUploader = func(fileHeader *multipart.FileHeader) (string, error) {
+		controllers.AvatarUploader = func(_ context.Context, fileHeader *multipart.FileHeader, _ utils.MediaScope) (string, error) {
 			return "https://res.cloudinary.com/test/image/upload/profile_avatars/integration_avatar.jpg", nil
 		}
 
@@ -150,7 +151,7 @@ func TestHTTPIntegration_ProfileEndpoints(t *testing.T) {
 	t.Run("DELETE /api/profile/avatar", func(t *testing.T) {
 		oldDeleter := controllers.AvatarDeleter
 		defer func() { controllers.AvatarDeleter = oldDeleter }()
-		controllers.AvatarDeleter = func(fileURL string) error {
+		controllers.AvatarDeleter = func(fileURL string, _ utils.MediaScope) error {
 			return nil
 		}
 
