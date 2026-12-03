@@ -2,7 +2,6 @@ package seeders
 
 import (
 	"log"
-	"os"
 
 	"backend-jalan-rusak/models"
 
@@ -10,9 +9,8 @@ import (
 )
 
 func SeedWilayah(db *gorm.DB) {
-	// 1. Guard pemisahan development vs production
-	if os.Getenv("APP_ENV") == "production" || os.Getenv("SEED_DEV_DATA") == "false" {
-		log.Println("Seeder: Mode production / SEED_DEV_DATA=false, melewati seed wilayah default")
+	if !DevelopmentSeedingEnabled() {
+		log.Println("Seeder Wilayah: Dilewati. Diperlukan APP_ENV=development dan SEED_DEV_DATA=true")
 		return
 	}
 

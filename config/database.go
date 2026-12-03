@@ -86,21 +86,25 @@ func ConnectDatabase(){
 		log.Println("Database: AutoMigrate dinonaktifkan (default aman opt-in). Set AUTO_MIGRATE=true jika ingin menjalankan migrasi skema.")
 	}
 
-	// Konfigurasi Seeder opt-in: dilarang di production, hanya jalan jika eksplisit SEED_DEV_DATA=true
-	if os.Getenv("APP_ENV") == "production" {
-		log.Println("Database: Mode production terdeteksi, seeder dilarang keras dan dilewati")
-	} else if os.Getenv("SEED_DEV_DATA") == "true" {
-		log.Println("Database: Menjalankan seeder development secara eksplisit (SEED_DEV_DATA=true)...")
+	runDevelopmentSeeders(func() {
 		seeders.SeedWilayah(DB)
 		seeders.SeedUser(DB)
 		seeders.SeedLaporan(DB)
 		seeders.SeedChat(DB)
-		log.Println("Database: Seluruh data seeder development berhasil dijalankan")
-	} else {
-		log.Println("Database: Seeder development dinonaktifkan (default aman opt-in). Set SEED_DEV_DATA=true jika ingin mengisi data dummy.")
-	}
+	})
 
 	log.Println("Berhasil terhubung ke database MySQL")
+}
+
+func runDevelopmentSeeders(seed func()) {
+	if !seeders.DevelopmentSeedingEnabled() {
+		log.Println("Database: Seeder dilewati. Diperlukan APP_ENV=development dan SEED_DEV_DATA=true")
+		return
+	}
+
+	log.Println("Database: Menjalankan seeder development")
+	seed()
+	log.Println("Database: Seeder development selesai")
 }
 
 func InitCloudinary() {

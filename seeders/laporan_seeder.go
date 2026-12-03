@@ -2,20 +2,21 @@ package seeders
 
 import (
 	"log"
-	"os"
 
 	"backend-jalan-rusak/models"
 
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 func SeedLaporan(db *gorm.DB) {
-	// 1. Guard pemisahan development vs production
-	if os.Getenv("APP_ENV") == "production" || os.Getenv("SEED_DEV_DATA") == "false" {
-		log.Println("Seeder: Mode production / SEED_DEV_DATA=false, melewati seed laporan development")
+	if !DevelopmentSeedingEnabled() {
+		log.Println("Seeder Laporan: Dilewati. Diperlukan APP_ENV=development dan SEED_DEV_DATA=true")
 		return
 	}
+	// This seeder can also create a development-only administrator.
+	db = db.Session(&gorm.Session{Logger: logger.Discard})
 
 	// 2. Pastikan Wilayah Indramayu (Wilayah A) & Lobener Lor (Wilayah B) tersedia
 	var wilayahIndramayu models.Wilayah
@@ -42,8 +43,11 @@ func SeedLaporan(db *gorm.DB) {
 				Role:      models.RoleAdminPemdes,
 				WilayahID: &wilayahIndramayu.ID,
 			}
-			db.Create(&adminPemdesA)
-			log.Println("Seeder: Berhasil menambahkan Admin Pemdes Wilayah A (Indramayu)")
+			if err := db.Create(&adminPemdesA).Error; err != nil {
+				log.Println("Seeder Laporan: Gagal menambahkan Admin Pemdes dummy")
+			} else {
+				log.Println("Seeder: Berhasil menambahkan Admin Pemdes Wilayah A (Indramayu)")
+			}
 		}
 	}
 

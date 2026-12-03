@@ -8,14 +8,21 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
+// DevelopmentSeedingEnabled requires an explicit development environment and opt-in.
+func DevelopmentSeedingEnabled() bool {
+	return os.Getenv("APP_ENV") == "development" && os.Getenv("SEED_DEV_DATA") == "true"
+}
+
 func SeedUser(db *gorm.DB) {
-	// 1. Guard pemisahan development vs production
-	if os.Getenv("APP_ENV") == "production" || os.Getenv("SEED_DEV_DATA") == "false" {
-		log.Println("Seeder: Mode production / SEED_DEV_DATA=false, melewati seed user default")
+	if !DevelopmentSeedingEnabled() {
+		log.Println("Seeder User: Dilewati. Diperlukan APP_ENV=development dan SEED_DEV_DATA=true")
 		return
 	}
+	// SQL diagnostics can include the seeded password hash.
+	db = db.Session(&gorm.Session{Logger: logger.Discard})
 
 	var wilayahIndramayu models.Wilayah
 	if err := db.Where("nama = ?", "Indramayu").First(&wilayahIndramayu).Error; err != nil {
@@ -105,7 +112,7 @@ func seedUserItem(db *gorm.DB, u models.User) {
 	db.Model(&models.User{}).Where("email = ?", u.Email).Count(&count)
 	if count == 0 {
 		if err := db.Create(&u).Error; err != nil {
-			log.Printf("Seeder: Gagal membuat user %s: %v\n", u.Email, err)
+			log.Printf("Seeder User: Gagal membuat akun dummy untuk role %s", u.Role)
 		}
 	} else {
 		db.Model(&models.User{}).Where("email = ?", u.Email).Updates(map[string]interface{}{

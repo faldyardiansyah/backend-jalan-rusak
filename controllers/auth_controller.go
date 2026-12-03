@@ -17,6 +17,7 @@ type RegisterInput struct {
 	Nama          string `json:"name" binding:"required"`
 	Email         string `json:"email" binding:"required,email"`
 	Password      string `json:"password" binding:"required,min=6"`
+	OTP           string `json:"otp" binding:"required"`
 	CaptchaID     string `json:"captcha_id" binding:"required"`
 	CaptchaAnswer string `json:"captcha_answer" binding:"required"`
 }
@@ -55,11 +56,20 @@ func Register(c *gin.Context) {
 		return
 	}
 
-	email := strings.ToLower(strings.TrimSpace(input.Email))
+	email := normalizeOTPEmail(input.Email)
+	finish, err := VerifyRegisterOTP(email, input.OTP, otpClientIP(c))
+	if err != nil {
+		respondOTPVerificationError(c, err)
+		return
+	}
+	saved := false
+	defer func() { finish(saved) }()
+
+	db := config.DB.WithContext(c.Request.Context())
 
 	// Cek apakah email sudah terdaftar
 	var count int64
-	if err := config.DB.Model(&models.User{}).
+	if err := db.Model(&models.User{}).
 		Where("email = ?", email).
 		Count(&count).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
@@ -98,7 +108,8 @@ func Register(c *gin.Context) {
 		PasswordChangedAt: &now,
 	}
 
-	if err := config.DB.Create(&user).Error; err != nil {
+	result := db.Create(&user)
+	if result.Error != nil || result.RowsAffected != 1 {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"status":  "error",
 			"message": "Email sudah terdaftar atau terjadi kesalahan",
@@ -106,6 +117,7 @@ func Register(c *gin.Context) {
 		})
 		return
 	}
+	saved = true
 
 	c.JSON(http.StatusCreated, gin.H{
 		"status":  "success",

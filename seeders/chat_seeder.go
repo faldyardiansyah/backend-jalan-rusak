@@ -2,7 +2,6 @@ package seeders
 
 import (
 	"log"
-	"os"
 	"time"
 
 	"backend-jalan-rusak/models"
@@ -19,9 +18,8 @@ type ChatSeedData struct {
 }
 
 func SeedChat(db *gorm.DB) {
-	// 1. Guard pemisahan development vs production
-	if os.Getenv("APP_ENV") == "production" || os.Getenv("SEED_DEV_DATA") == "false" {
-		log.Println("Seeder: Mode production / SEED_DEV_DATA=false, melewati seed chat development")
+	if !DevelopmentSeedingEnabled() {
+		log.Println("Seeder Chat: Dilewati. Diperlukan APP_ENV=development dan SEED_DEV_DATA=true")
 		return
 	}
 
@@ -38,7 +36,7 @@ func SeedChat(db *gorm.DB) {
 		if err := db.Where("pesan LIKE ? AND deleted_at IS NULL", pattern).Find(&testChats).Error; err == nil && len(testChats) > 0 {
 			for _, tc := range testChats {
 				db.Delete(&tc)
-				log.Printf("Seeder Chat: Membersihkan record chat test ID %d: %s\n", tc.ID, tc.Pesan)
+				log.Printf("Seeder Chat: Membersihkan record chat test ID %d\n", tc.ID)
 			}
 		}
 	}
@@ -203,4 +201,3 @@ func SeedChat(db *gorm.DB) {
 		log.Println("Seeder: Seluruh data chat development sudah sinkron dan sesuai (idempotent)")
 	}
 }
-

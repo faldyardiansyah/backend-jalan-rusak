@@ -356,7 +356,7 @@ func registrationBodyWithCaptcha(t *testing.T, router http.Handler) string {
 	}
 
 	body, err := json.Marshal(map[string]string{
-		"name": "A", "email": "a@b.com", "password": "secret",
+		"name": "A", "email": "a@b.com", "password": "secret", "otp": "345678",
 		"captcha_id": captcha.Data.ID, "captcha_answer": strconv.Itoa(answer),
 	})
 	if err != nil {

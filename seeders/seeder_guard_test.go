@@ -189,37 +189,7 @@ func TestSeeders_ProductionMode_DoesNotCreateUsersOnExistingDB(t *testing.T) {
 	}
 }
 
-// 6. Test Startup Guard Condition Logic
-func TestDatabaseStartup_GuardCondition(t *testing.T) {
-	testCases := []struct {
-		name         string
-		appEnv       string
-		seedDevData  string
-		expectBypass bool
-	}{
-		{"Production standard", "production", "", true},
-		{"Production with SEED_DEV_DATA=false", "production", "false", true},
-		{"Production with SEED_DEV_DATA=true", "production", "true", true},
-		{"Development with SEED_DEV_DATA=false", "development", "false", true},
-		{"Development standard", "development", "", false},
-		{"Development explicit true", "development", "true", false},
-		{"Empty env (defaults to dev behavior)", "", "", false},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("APP_ENV", tc.appEnv)
-			t.Setenv("SEED_DEV_DATA", tc.seedDevData)
-
-			isBypassed := os.Getenv("APP_ENV") == "production" || os.Getenv("SEED_DEV_DATA") == "false"
-			if isBypassed != tc.expectBypass {
-				t.Errorf("[%s] expected bypass=%v, got=%v", tc.name, tc.expectBypass, isBypassed)
-			}
-		})
-	}
-}
-
-// 7. Test SeedWilayah Idempotency & Isolated Execution
+// Test SeedWilayah Idempotency & Isolated Execution
 func TestSeedWilayah_IdempotentIsolatedExecution(t *testing.T) {
 	hasDB := ensureTestDB(t)
 	if !hasDB {
