@@ -1,8 +1,10 @@
 package seeders
 
 import (
+	"errors"
 	"log"
 	"os"
+	"strings"
 
 	"backend-jalan-rusak/models"
 
@@ -11,15 +13,45 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-// DevelopmentSeedingEnabled requires an explicit development environment and opt-in.
-func DevelopmentSeedingEnabled() bool {
-	return os.Getenv("APP_ENV") == "development" && os.Getenv("SEED_DEV_DATA") == "true"
+const developmentSeedPasswordEnv = "SEED_DEV_PASSWORD"
+
+// CheckDevelopmentSeeding validates startup configuration before any seeder runs.
+func CheckDevelopmentSeeding() (bool, error) {
+	password, err := developmentSeedingPassword()
+	return password != "", err
 }
 
-func SeedUser(db *gorm.DB) {
-	if !DevelopmentSeedingEnabled() {
-		log.Println("Seeder User: Dilewati. Diperlukan APP_ENV=development dan SEED_DEV_DATA=true")
-		return
+// An empty password without an error means seeding is disabled.
+func developmentSeedingPassword() (string, error) {
+	if os.Getenv("APP_ENV") != "development" || os.Getenv("SEED_DEV_DATA") != "true" {
+		return "", nil
+	}
+	password := os.Getenv(developmentSeedPasswordEnv)
+	if strings.TrimSpace(password) == "" {
+		return "", errors.New("SEED_DEV_PASSWORD wajib diisi untuk seeder development")
+	}
+	if len(password) > 72 {
+		return "", errors.New("SEED_DEV_PASSWORD melebihi batas 72 byte")
+	}
+	return password, nil
+}
+
+func hashDevelopmentSeedPassword(password string) (string, error) {
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return "", errors.New("gagal mengenkripsi sandi seeder development")
+	}
+	return string(hash), nil
+}
+
+func SeedUser(db *gorm.DB) error {
+	password, err := developmentSeedingPassword()
+	if err != nil || password == "" {
+		return err
+	}
+	hashedPassword, err := hashDevelopmentSeedPassword(password)
+	if err != nil {
+		return err
 	}
 	// SQL diagnostics can include the seeded password hash.
 	db = db.Session(&gorm.Session{Logger: logger.Discard})
@@ -27,29 +59,20 @@ func SeedUser(db *gorm.DB) {
 	var wilayahIndramayu models.Wilayah
 	if err := db.Where("nama = ?", "Indramayu").First(&wilayahIndramayu).Error; err != nil {
 		log.Println("Seeder User: Wilayah Indramayu belum tersedia, lewati seed user")
-		return
+		return nil
 	}
 
 	var wilayahLobenerLor models.Wilayah
 	if err := db.Where("nama = ?", "Lobener Lor").First(&wilayahLobenerLor).Error; err != nil {
 		log.Println("Seeder User: Wilayah Lobener Lor belum tersedia, lewati seed user")
-		return
-	}
-
-	// hash password
-	hashedPassword, err := bcrypt.GenerateFromPassword(
-		[]byte("12345678"),
-		bcrypt.DefaultCost,
-	)
-	if err != nil {
-		log.Fatal("Gagal mengenkripsi password seeder: ", err)
+		return nil
 	}
 
 	// 1. Super Admin
 	seedUserItem(db, models.User{
 		Name:     "Super Admin",
 		Email:    "superadmin@gmail.com",
-		Password: string(hashedPassword),
+		Password: hashedPassword,
 		Role:     models.RoleSuperAdmin,
 	})
 
@@ -57,7 +80,7 @@ func SeedUser(db *gorm.DB) {
 	seedUserItem(db, models.User{
 		Name:     "Admin Dinas PU",
 		Email:    "adminpu@gmail.com",
-		Password: string(hashedPassword),
+		Password: hashedPassword,
 		Role:     models.RoleAdminPu,
 	})
 
@@ -65,7 +88,7 @@ func SeedUser(db *gorm.DB) {
 	seedUserItem(db, models.User{
 		Name:      "Admin Dinas Pemdes",
 		Email:     "adminpemdes@gmail.com",
-		Password:  string(hashedPassword),
+		Password:  hashedPassword,
 		Role:      models.RoleAdminPemdes,
 		WilayahID: &wilayahLobenerLor.ID,
 	})
@@ -80,7 +103,7 @@ func SeedUser(db *gorm.DB) {
 		seedUserItem(db, models.User{
 			Name:      "Faldy Ardiansyah",
 			Email:     "faldy@gmail.com",
-			Password:  string(hashedPassword),
+			Password:  hashedPassword,
 			Role:      models.RoleWarga,
 			WilayahID: &wilayahLobenerLor.ID,
 		})
@@ -90,7 +113,7 @@ func SeedUser(db *gorm.DB) {
 	seedUserItem(db, models.User{
 		Name:      "Siti Aminah",
 		Email:     "siti.aminah@roadis.local",
-		Password:  string(hashedPassword),
+		Password:  hashedPassword,
 		Role:      models.RoleWarga,
 		WilayahID: &wilayahLobenerLor.ID,
 	})
@@ -99,12 +122,13 @@ func SeedUser(db *gorm.DB) {
 	seedUserItem(db, models.User{
 		Name:      "Bambang Prasetyo",
 		Email:     "bambang.prasetyo@roadis.local",
-		Password:  string(hashedPassword),
+		Password:  hashedPassword,
 		Role:      models.RoleWarga,
 		WilayahID: &wilayahLobenerLor.ID,
 	})
 
 	log.Println("Seeder: Berhasil memastikan data dummy user (idempotent)")
+	return nil
 }
 
 func seedUserItem(db *gorm.DB, u models.User) {

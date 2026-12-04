@@ -8,14 +8,14 @@ import (
 	"gorm.io/gorm"
 )
 
-func SeedWilayah(db *gorm.DB) {
-	if !DevelopmentSeedingEnabled() {
-		log.Println("Seeder Wilayah: Dilewati. Diperlukan APP_ENV=development dan SEED_DEV_DATA=true")
-		return
+func SeedWilayah(db *gorm.DB) error {
+	password, err := developmentSeedingPassword()
+	if err != nil || password == "" {
+		return err
 	}
 
 	if db == nil {
-		return
+		return nil
 	}
 
 	defaultWilayah := []models.Wilayah{
@@ -52,4 +52,5 @@ func SeedWilayah(db *gorm.DB) {
 	}
 
 	log.Println("Seeder: Berhasil memastikan data master wilayah (idempotent)")
+	return nil
 }

@@ -5,15 +5,14 @@ import (
 
 	"backend-jalan-rusak/models"
 
-	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
 
-func SeedLaporan(db *gorm.DB) {
-	if !DevelopmentSeedingEnabled() {
-		log.Println("Seeder Laporan: Dilewati. Diperlukan APP_ENV=development dan SEED_DEV_DATA=true")
-		return
+func SeedLaporan(db *gorm.DB) error {
+	password, err := developmentSeedingPassword()
+	if err != nil || password == "" {
+		return err
 	}
 	// This seeder can also create a development-only administrator.
 	db = db.Session(&gorm.Session{Logger: logger.Discard})
@@ -22,32 +21,33 @@ func SeedLaporan(db *gorm.DB) {
 	var wilayahIndramayu models.Wilayah
 	if err := db.Where("nama = ?", "Indramayu").First(&wilayahIndramayu).Error; err != nil {
 		log.Println("Seeder Laporan: Wilayah Indramayu belum tersedia, lewati seed laporan")
-		return
+		return nil
 	}
 
 	var wilayahLobenerLor models.Wilayah
 	if err := db.Where("nama = ?", "Lobener Lor").First(&wilayahLobenerLor).Error; err != nil {
 		log.Println("Seeder Laporan: Wilayah Lobener Lor belum tersedia, lewati seed laporan")
-		return
+		return nil
 	}
 
 	// 3. Pastikan Akun Admin Pemdes Wilayah A (Indramayu) tersedia untuk pengujian isolasi wilayah
 	var adminPemdesA models.User
 	if err := db.Where("email = ?", "adminpemdes_indramayu@gmail.com").First(&adminPemdesA).Error; err != nil {
-		hashedPassword, errPass := bcrypt.GenerateFromPassword([]byte("12345678"), bcrypt.DefaultCost)
-		if errPass == nil {
-			adminPemdesA = models.User{
-				Name:      "Admin Dinas Pemdes Indramayu",
-				Email:     "adminpemdes_indramayu@gmail.com",
-				Password:  string(hashedPassword),
-				Role:      models.RoleAdminPemdes,
-				WilayahID: &wilayahIndramayu.ID,
-			}
-			if err := db.Create(&adminPemdesA).Error; err != nil {
-				log.Println("Seeder Laporan: Gagal menambahkan Admin Pemdes dummy")
-			} else {
-				log.Println("Seeder: Berhasil menambahkan Admin Pemdes Wilayah A (Indramayu)")
-			}
+		hashedPassword, err := hashDevelopmentSeedPassword(password)
+		if err != nil {
+			return err
+		}
+		adminPemdesA = models.User{
+			Name:      "Admin Dinas Pemdes Indramayu",
+			Email:     "adminpemdes_indramayu@gmail.com",
+			Password:  hashedPassword,
+			Role:      models.RoleAdminPemdes,
+			WilayahID: &wilayahIndramayu.ID,
+		}
+		if err := db.Create(&adminPemdesA).Error; err != nil {
+			log.Println("Seeder Laporan: Gagal menambahkan Admin Pemdes dummy")
+		} else {
+			log.Println("Seeder: Berhasil menambahkan Admin Pemdes Wilayah A (Indramayu)")
 		}
 	}
 
@@ -55,7 +55,7 @@ func SeedLaporan(db *gorm.DB) {
 	var wargaFaldy models.User
 	if err := db.Where("email = ?", "faldy@gmail.com").First(&wargaFaldy).Error; err != nil {
 		log.Println("Seeder Laporan: User Faldy Ardiansyah belum tersedia, lewati seed laporan")
-		return
+		return nil
 	}
 
 	var wargaSiti models.User
@@ -240,4 +240,5 @@ func SeedLaporan(db *gorm.DB) {
 	} else {
 		log.Println("Seeder: Seluruh data laporan development sudah ada dan tersinkronisasi (idempotent)")
 	}
+	return nil
 }

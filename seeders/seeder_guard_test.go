@@ -1,6 +1,7 @@
 package seeders
 
 import (
+	"crypto/rand"
 	"os"
 	"testing"
 
@@ -14,6 +15,7 @@ import (
 var testDB *gorm.DB
 
 func ensureTestDB(t *testing.T) bool {
+	t.Setenv(developmentSeedPasswordEnv, rand.Text())
 	testDBName := os.Getenv("TEST_DB_NAME")
 	if testDBName == "" {
 		testDBName = "db_jalan_rusak_test"

@@ -17,10 +17,10 @@ type ChatSeedData struct {
 	WaktuBalas  string
 }
 
-func SeedChat(db *gorm.DB) {
-	if !DevelopmentSeedingEnabled() {
-		log.Println("Seeder Chat: Dilewati. Diperlukan APP_ENV=development dan SEED_DEV_DATA=true")
-		return
+func SeedChat(db *gorm.DB) error {
+	password, err := developmentSeedingPassword()
+	if err != nil || password == "" {
+		return err
 	}
 
 	// 2. Pembersihan aman (Soft-delete) data chat hasil testing HTTP/integrasi sebelumnya (Phase I)
@@ -200,4 +200,5 @@ func SeedChat(db *gorm.DB) {
 	} else {
 		log.Println("Seeder: Seluruh data chat development sudah sinkron dan sesuai (idempotent)")
 	}
+	return nil
 }

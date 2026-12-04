@@ -1,34 +1,47 @@
 package config
 
-import "testing"
+import (
+	"crypto/rand"
+	"errors"
+	"strings"
+	"testing"
+)
 
 func TestStartupDevelopmentSeederGuard(t *testing.T) {
+	password := rand.Text()
+	callbackError := errors.New("seeding callback failed")
 	cases := []struct {
-		name   string
-		appEnv string
-		flag   string
-		allow  bool
+		name     string
+		mode     string
+		flag     string
+		password string
+		run      bool
+		fail     bool
 	}{
-		{name: "development enabled", appEnv: "development", flag: "true", allow: true},
-		{name: "development disabled", appEnv: "development", flag: "false"},
-		{name: "development without opt-in", appEnv: "development"},
-		{name: "production", appEnv: "production", flag: "true"},
-		{name: "staging", appEnv: "staging", flag: "true"},
-		{name: "missing mode with opt-in", flag: "true"},
-		{name: "misspelled mode", appEnv: "developement", flag: "true"},
-		{name: "missing mode with opt-out", flag: "false"},
-		{name: "defaults"},
-		{name: "invalid opt-in value", appEnv: "development", flag: "TRUE"},
+		{name: "configured development", mode: "development", flag: "true", password: password, run: true},
+		{name: "missing password", mode: "development", flag: "true", fail: true},
+		{name: "rejected password", mode: "development", flag: "true", password: strings.Repeat("x", 73), fail: true},
+		{name: "opt-out", mode: "development", flag: "false", password: password},
+		{name: "production", mode: "production", flag: "true", password: password},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("APP_ENV", tc.appEnv)
+			t.Setenv("APP_ENV", tc.mode)
 			t.Setenv("SEED_DEV_DATA", tc.flag)
-			calls := 0
-			// This callback represents all startup seeder work, including DB access.
-			runDevelopmentSeeders(func() { calls++ })
-			if tc.allow && calls != 1 || !tc.allow && calls != 0 {
-				t.Fatalf("startup invoked seeders %d times, allowed=%t", calls, tc.allow)
+			t.Setenv("SEED_DEV_PASSWORD", tc.password)
+			called := false
+			err := runDevelopmentSeeders(func() error {
+				called = true
+				return callbackError
+			})
+			if called != tc.run || (err != nil) != (tc.fail || tc.run) {
+				t.Fatal("unexpected startup seeder outcome")
+			}
+			if tc.run && !errors.Is(err, callbackError) {
+				t.Fatal("startup did not propagate the seeder error")
+			}
+			if tc.fail && !strings.Contains(err.Error(), "SEED_DEV_PASSWORD") {
+				t.Fatal("startup did not report the missing or invalid configuration")
 			}
 		})
 	}

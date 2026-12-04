@@ -15,13 +15,13 @@ import (
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	// buat hapus huruf s di database tablenya
-	"gorm.io/gorm/schema" 
+	"gorm.io/gorm/schema"
 )
 
 var DB *gorm.DB
 var Cld *cloudinary.Cloudinary
 
-func ConnectDatabase(){
+func ConnectDatabase() {
 	dbUser := os.Getenv("DB_USER")
 	dbPass := os.Getenv("DB_PASS")
 	dbHost := os.Getenv("DB_HOST")
@@ -86,25 +86,38 @@ func ConnectDatabase(){
 		log.Println("Database: AutoMigrate dinonaktifkan (default aman opt-in). Set AUTO_MIGRATE=true jika ingin menjalankan migrasi skema.")
 	}
 
-	runDevelopmentSeeders(func() {
-		seeders.SeedWilayah(DB)
-		seeders.SeedUser(DB)
-		seeders.SeedLaporan(DB)
-		seeders.SeedChat(DB)
-	})
+	if err := runDevelopmentSeeders(func() error {
+		for _, seed := range []func(*gorm.DB) error{
+			seeders.SeedWilayah, seeders.SeedUser, seeders.SeedLaporan, seeders.SeedChat,
+		} {
+			if err := seed(DB); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		log.Printf("Database: Seeder dihentikan: %v", err)
+	}
 
 	log.Println("Berhasil terhubung ke database MySQL")
 }
 
-func runDevelopmentSeeders(seed func()) {
-	if !seeders.DevelopmentSeedingEnabled() {
+func runDevelopmentSeeders(seed func() error) error {
+	enabled, err := seeders.CheckDevelopmentSeeding()
+	if err != nil {
+		return err
+	}
+	if !enabled {
 		log.Println("Database: Seeder dilewati. Diperlukan APP_ENV=development dan SEED_DEV_DATA=true")
-		return
+		return nil
 	}
 
 	log.Println("Database: Menjalankan seeder development")
-	seed()
+	if err := seed(); err != nil {
+		return err
+	}
 	log.Println("Database: Seeder development selesai")
+	return nil
 }
 
 func InitCloudinary() {
