@@ -346,7 +346,7 @@ func KirimNotifikasiChatWarga(laporan models.LaporanKerusakan) {
 				UserID:    admin.ID,
 				LaporanID: laporan.ID,
 				Judul:     "Pesan Baru Masuk",
-				Pesan:     "Warga mengirim pesan pada laporan #" + laporanIDStr,
+				Pesan:     "Warga mengirim pesan pada laporan #RD-" + laporanIDStr,
 			})
 		}
 	}
@@ -363,6 +363,6 @@ func KirimNotifikasiBalasanAdmin(laporan models.LaporanKerusakan) {
 		UserID:    laporan.UserID,
 		LaporanID: laporan.ID,
 		Judul:     "Balasan Pesan",
-		Pesan:     "Admin membalas pesan pada laporan #" + laporanIDStr,
+		Pesan:     "Admin membalas pesan pada laporan #RD-" + laporanIDStr,
 	})
 }

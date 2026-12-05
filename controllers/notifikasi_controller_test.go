@@ -566,7 +566,7 @@ func TestNotifikasiEvent_AdminReplyTujuanWarga(t *testing.T) {
 		UserID:    lap.UserID,
 		LaporanID: lap.ID,
 		Judul:     "Balasan Pesan",
-		Pesan:     "Admin membalas pesan pada laporan #77",
+		Pesan:     "Admin membalas pesan pada laporan #RD-77",
 	}
 
 	if notif.UserID != wargaID {
