@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -23,7 +24,7 @@ import (
 )
 
 const MaxUploadImageSizeBytes = 5 * 1024 * 1024
-const cloudinaryTimeout = 10 * time.Second
+const cloudinaryTimeout = 30 * time.Second
 
 var imageMIMEByExtension = map[string]string{
 	".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp",
@@ -132,11 +133,15 @@ func uploadCloudinary(ctx context.Context, client cloudinaryUploader, cloud stri
 		AllowedFormats: api.CldAPIArray{"jpg", "jpeg", "png", "webp"},
 	})
 	if err != nil {
+		log.Printf("[ROADIS CLOUDINARY] upload error: %v", err)
 		return "", safeCloudinaryError(err)
 	}
 	if response == nil || response.Error.Message != "" || response.PublicID != publicID ||
 		response.ResourceType != "image" || response.Type != "upload" || response.Overwritten ||
 		ownedCloudinaryID(response.SecureURL, cloud, scope) != publicID {
+		if response != nil && response.Error.Message != "" {
+			log.Printf("[ROADIS CLOUDINARY] response error: %s", response.Error.Message)
+		}
 		return "", errCloudinaryResponse
 	}
 	return response.SecureURL, nil

@@ -639,6 +639,46 @@ func GetAllLaporanPeta(c *gin.Context) {
 	})
 }
 
+// GetPublicLaporanByID mengembalikan detail laporan publik (status proses/selesai) untuk tampilan peta tanpa PII pelapor.
+func GetPublicLaporanByID(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"status":  "error",
+			"message": "ID laporan tidak valid",
+		})
+		return
+	}
+
+	if config.DB == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"status":  "error",
+			"message": "Koneksi database tidak tersedia",
+		})
+		return
+	}
+
+	var laporan models.LaporanKerusakan
+	if err := config.DB.WithContext(c.Request.Context()).
+		Preload("Wilayah").
+		Where("id = ? AND deleted_at IS NULL AND status IN ?", id, []string{"proses", "selesai"}).
+		First(&laporan).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{
+			"status":  "error",
+			"message": "Laporan publik tidak ditemukan",
+		})
+		return
+	}
+
+	resp := FormatLaporanToResponse(laporan)
+	resp.UserID = 0
+	c.JSON(http.StatusOK, gin.H{
+		"status":  "success",
+		"message": "Detail laporan publik berhasil diambil",
+		"data":    resp,
+	})
+}
+
 func CekJalan(c *gin.Context) {
 	latStr := strings.TrimSpace(c.Query("latitude"))
 	lngStr := strings.TrimSpace(c.Query("longitude"))

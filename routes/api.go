@@ -37,6 +37,7 @@ func SetupRoutes(r *gin.Engine) {
 			warga.POST("/laporan", wargaController.CreateLaporan)
 			warga.GET("/laporan/riwayat", wargaController.GetRiwayatLaporan)
 			warga.GET("/laporan/peta", wargaController.GetAllLaporanPeta)
+			warga.GET("/laporan/peta/:id", wargaController.GetPublicLaporanByID)
 			warga.GET("/laporan/:id", wargaController.GetLaporanByID)
 			warga.GET("/laporan/:id/chat", controllers.GetChatByLaporanID)
 			warga.POST("/laporan/:id/chat", controllers.SendPesanWarga)
