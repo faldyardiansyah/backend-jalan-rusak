@@ -1,0 +1,46 @@
+services:
+  roadis_db:
+    image: mysql:8.0
+    container_name: roadis_db
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${DB_NAME:-db_roadis}
+      MYSQL_USER: ${DB_USER:-roadis_user}
+      MYSQL_PASSWORD: ${DB_PASS:?DB_PASS is required}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}
+    volumes:
+      - roadis_mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - roadis_net
+
+  roadis_api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: roadis_api
+    restart: unless-stopped
+    depends_on:
+      roadis_db:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      PORT: 8080
+      DB_HOST: roadis_db
+      DB_PORT: 3306
+    ports:
+      - "8090:8080"
+    networks:
+      - roadis_net
+
+volumes:
+  roadis_mysql_data:
+
+networks:
+  roadis_net:
+    driver: bridge
