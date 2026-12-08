@@ -19,9 +19,7 @@ services:
       - roadis_net
 
   roadis_api:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: ghcr.io/faldyardiansyah/roadis-backend:latest
     container_name: roadis_api
     restart: unless-stopped
     depends_on:

@@ -22,9 +22,34 @@ jobs:
       - name: Run unit tests
         run: go test ./...
 
-  deploy:
-    name: Deploy to VPS4 via Docker
+  build-and-push:
+    name: Build & Push Image to GHCR
     needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ghcr.io/faldyardiansyah/roadis-backend:latest
+
+  deploy:
+    name: Deploy to VPS4
+    needs: build-and-push
     runs-on: ubuntu-latest
     steps:
       - name: Deploy over SSH
@@ -36,12 +61,15 @@ jobs:
           password: ${{ secrets.VPS_PASSWORD }}
           script: |
             set -e
+            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
             cd ~/RPL3D-kelompok-8/backend
             git pull origin main
             if docker compose version >/dev/null 2>&1; then
-              docker compose up -d --build
+              docker compose pull roadis_api
+              docker compose up -d --no-build
             else
-              docker-compose up -d --build
+              docker-compose pull roadis_api
+              docker-compose up -d --no-build
             fi
             docker image prune -f
             docker ps --filter "name=roadis"
