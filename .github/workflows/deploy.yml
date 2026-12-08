@@ -38,6 +38,10 @@ jobs:
             set -e
             cd ~/RPL3D-kelompok-8/backend
             git pull origin main
-            docker compose up -d --build
+            if docker compose version >/dev/null 2>&1; then
+              docker compose up -d --build
+            else
+              docker-compose up -d --build
+            fi
             docker image prune -f
             docker ps --filter "name=roadis"
