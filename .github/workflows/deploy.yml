@@ -36,7 +36,7 @@ jobs:
           password: ${{ secrets.VPS_PASSWORD }}
           script: |
             set -e
-            cd ~/roadis-backend
+            cd ~/RPL3D-kelompok-8/backend
             git pull origin main
             docker compose up -d --build
             docker image prune -f
