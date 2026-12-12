@@ -302,7 +302,7 @@ func buildOTPEmailHTML(purpose, code string) string {
       <td align="center">
         <table role="presentation" width="100%%" cellspacing="0" cellpadding="0" style="max-width:520px;background-color:#FFFFFF;border-radius:16px;overflow:hidden;border:1px solid #E2E8F0;">
           <tr>
-            <td style="background:linear-gradient(135deg,#0B2545 0%%,#134074 100%%);padding:28px 32px;text-align:center;">
+            <td style="background:linear-gradient(135deg,#0B2545 0%%,#13407A 100%%);padding:28px 32px;text-align:center;">
               <div style="display:inline-block;background-color:rgba(255,255,255,0.14);border:1px solid rgba(255,255,255,0.28);border-radius:999px;padding:6px 14px;font-size:12px;font-weight:700;letter-spacing:1.4px;color:#FFFFFF;text-transform:uppercase;">
                 ROADIS • Kabupaten Indramayu
               </div>
@@ -316,10 +316,10 @@ func buildOTPEmailHTML(purpose, code string) string {
           </tr>
           <tr>
             <td style="padding:32px;">
-              <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#334155;">
+              <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#33415A;">
                 Halo,
               </p>
-              <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#334155;">
+              <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#33415A;">
                 Gunakan kode verifikasi (OTP) berikut untuk <strong>%s</strong> akun ROADIS Anda:
               </p>
               <table role="presentation" width="100%%" cellspacing="0" cellpadding="0" style="margin:0 0 24px;">
