@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"html"
 	"math/big"
 	"net"
 	"net/netip"
@@ -219,7 +220,7 @@ func (f *otpFlow) deliver(db *gorm.DB, email string, entry otpEntry) {
 	if err != nil {
 		return
 	}
-	body := fmt.Sprintf("Halo,\r\n\r\nKode OTP untuk %s akun ROADIS Anda adalah: %s\r\n\r\nKode ini berlaku selama 10 menit. Jangan bagikan kode ini kepada siapa pun.\r\n", f.purpose, code)
+	body := buildOTPEmailHTML(f.purpose, code)
 	if f.sendEmail(recipient, f.subject, body) {
 		entry = otpEntry{
 			code:      code,
@@ -285,6 +286,81 @@ func generateSixDigitOTP(previous string) (string, error) {
 	}
 }
 
+func buildOTPEmailHTML(purpose, code string) string {
+	safePurpose := html.EscapeString(purpose)
+	safeCode := html.EscapeString(code)
+	return fmt.Sprintf(`<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kode OTP ROADIS</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F1F5F9;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1E293B;">
+  <table role="presentation" width="100%%" cellspacing="0" cellpadding="0" style="background-color:#F1F5F9;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%%" cellspacing="0" cellpadding="0" style="max-width:520px;background-color:#FFFFFF;border-radius:16px;overflow:hidden;border:1px solid #E2E8F0;">
+          <tr>
+            <td style="background:linear-gradient(135deg,#0B2545 0%%,#134074 100%%);padding:28px 32px;text-align:center;">
+              <div style="display:inline-block;background-color:rgba(255,255,255,0.14);border:1px solid rgba(255,255,255,0.28);border-radius:999px;padding:6px 14px;font-size:12px;font-weight:700;letter-spacing:1.4px;color:#FFFFFF;text-transform:uppercase;">
+                ROADIS • Kabupaten Indramayu
+              </div>
+              <h1 style="margin:14px 0 6px;font-size:22px;line-height:1.3;font-weight:700;color:#FFFFFF;">
+                Verifikasi Keamanan Akun
+              </h1>
+              <p style="margin:0;font-size:13px;line-height:1.5;color:#CBD5E1;">
+                Sistem Pelaporan &amp; Pemantauan Infrastruktur Jalan
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px;">
+              <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#334155;">
+                Halo,
+              </p>
+              <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#334155;">
+                Gunakan kode verifikasi (OTP) berikut untuk <strong>%s</strong> akun ROADIS Anda:
+              </p>
+              <table role="presentation" width="100%%" cellspacing="0" cellpadding="0" style="margin:0 0 24px;">
+                <tr>
+                  <td align="center" style="background-color:#EFF6FF;border:1.5px dashed #93C5FD;border-radius:12px;padding:20px 16px;">
+                    <div style="font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#1D4ED8;margin-bottom:8px;">
+                      Kode OTP Anda
+                    </div>
+                    <div style="font-family:'Courier New',Courier,monospace;font-size:34px;font-weight:800;letter-spacing:8px;color:#0B2545;line-height:1.2;">
+                      %s
+                    </div>
+                  </td>
+                </tr>
+              </table>
+              <table role="presentation" width="100%%" cellspacing="0" cellpadding="0" style="background-color:#FEF3C7;border-radius:10px;padding:12px 16px;margin-bottom:24px;">
+                <tr>
+                  <td style="font-size:13px;line-height:1.5;color:#92400E;">
+                    <strong>Penting:</strong> Kode ini berlaku selama <strong>10 menit</strong>. Demi keamanan, jangan pernah membagikan kode ini kepada siapa pun.
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:0;font-size:13px;line-height:1.6;color:#64748B;">
+                Jika Anda tidak merasa melakukan permintaan ini, abaikan saja email ini.
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#F8FAFC;border-top:1px solid #E2E8F0;padding:18px 32px;text-align:center;">
+              <p style="margin:0;font-size:12px;color:#94A3B8;">
+                Email otomatis dari <strong>ROADIS</strong> • Jangan balas email ini
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`, safePurpose, safeCode)
+}
+
 func sendOTPEmail(toEmail, subject, body string) bool {
 	host := strings.TrimSpace(os.Getenv("SMTP_HOST"))
 	port := strings.TrimSpace(os.Getenv("SMTP_PORT"))
@@ -328,7 +404,11 @@ func sendOTPEmail(toEmail, subject, body string) bool {
 	if err != nil {
 		return false
 	}
-	message := fmt.Sprintf("To: %s\r\nFrom: %s\r\nSubject: %s\r\n\r\n%s", toEmail, from, subject, body)
+	fromHeader := from
+	if !strings.Contains(fromHeader, "<") {
+		fromHeader = fmt.Sprintf("ROADIS <%s>", from)
+	}
+	message := fmt.Sprintf("To: %s\r\nFrom: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=\"UTF-8\"\r\n\r\n%s", toEmail, fromHeader, subject, body)
 	if _, err := data.Write([]byte(message)); err != nil {
 		return false
 	}
