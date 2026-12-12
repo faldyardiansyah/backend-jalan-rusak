@@ -38,6 +38,7 @@ func main() {
 		})
 	})
 
+	r.Static("/uploads", utils.LocalMediaDir())
 	routes.SetupRoutes(r)
 
 	r.Run()

@@ -33,11 +33,14 @@ services:
       DB_PORT: 3306
     ports:
       - "8090:8080"
+    volumes:
+      - roadis_uploads:/app/uploads
     networks:
       - roadis_net
 
 volumes:
   roadis_mysql_data:
+  roadis_uploads:
 
 networks:
   roadis_net:

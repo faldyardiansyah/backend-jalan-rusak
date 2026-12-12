@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -98,7 +99,87 @@ var (
 	cloudinaryVersion        = regexp.MustCompile("^v[0-9]+$")
 )
 
+func useLocalMediaStorage() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("MEDIA_STORAGE")), "local")
+}
+
+// LocalMediaDir returns the directory where local uploaded media files are stored.
+func LocalMediaDir() string {
+	dir := strings.TrimSpace(os.Getenv("LOCAL_MEDIA_DIR"))
+	if dir == "" {
+		return "./uploads"
+	}
+	return filepath.Clean(dir)
+}
+
+func localMediaBaseURL() string {
+	return strings.TrimRight(strings.TrimSpace(os.Getenv("LOCAL_MEDIA_BASE_URL")), "/")
+}
+
+func uploadLocalMedia(header *multipart.FileHeader, scope MediaScope) (string, error) {
+	if err := ValidateImageFile(header); err != nil {
+		return "", err
+	}
+	baseURL := localMediaBaseURL()
+	if scope.Owner == 0 || baseURL == "" {
+		return "", errCloudinaryUnavailable
+	}
+	file, err := header.Open()
+	if err != nil {
+		return "", errCloudinaryRequest
+	}
+	defer file.Close()
+
+	data, err := io.ReadAll(io.LimitReader(file, MaxUploadImageSizeBytes+1))
+	if err != nil || int64(len(data)) > MaxUploadImageSizeBytes {
+		return "", errCloudinaryRequest
+	}
+
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return "", errCloudinaryRequest
+	}
+	ext := strings.ToLower(filepath.Ext(header.Filename))
+	if imageMIMEByExtension[ext] == "" {
+		return "", errCloudinaryRequest
+	}
+	relPath := scope.prefix() + hex.EncodeToString(id[:]) + ext
+	targetPath := filepath.Join(LocalMediaDir(), filepath.FromSlash(relPath))
+	if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
+		return "", errCloudinaryRequest
+	}
+	if err := os.WriteFile(targetPath, data, 0o644); err != nil {
+		return "", errCloudinaryRequest
+	}
+	return baseURL + "/uploads/" + relPath, nil
+}
+
+func deleteLocalMedia(fileURL string, scope MediaScope) error {
+	baseURL := localMediaBaseURL()
+	if scope.Owner == 0 || baseURL == "" {
+		return nil
+	}
+	prefix := baseURL + "/uploads/" + scope.prefix()
+	rest, ok := strings.CutPrefix(fileURL, prefix)
+	if !ok {
+		return nil
+	}
+	ext := filepath.Ext(rest)
+	id := strings.TrimSuffix(rest, ext)
+	if !cloudinaryAssetID.MatchString(id) || imageMIMEByExtension[ext] == "" {
+		return nil
+	}
+	targetPath := filepath.Join(LocalMediaDir(), filepath.FromSlash(scope.prefix()+rest))
+	if err := os.Remove(targetPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return errCloudinaryRequest
+	}
+	return nil
+}
+
 func UploadCloudinary(ctx context.Context, file *multipart.FileHeader, scope MediaScope) (string, error) {
+	if useLocalMediaStorage() {
+		return uploadLocalMedia(file, scope)
+	}
 	if config.Cld == nil {
 		return "", errCloudinaryUnavailable
 	}
@@ -149,6 +230,9 @@ func uploadCloudinary(ctx context.Context, client cloudinaryUploader, cloud stri
 
 // DeleteCloudinary leaves legacy, external and other owners' URLs intact.
 func DeleteCloudinary(fileURL string, scope MediaScope) error {
+	if useLocalMediaStorage() {
+		return deleteLocalMedia(fileURL, scope)
+	}
 	if config.Cld == nil {
 		return errCloudinaryUnavailable
 	}
