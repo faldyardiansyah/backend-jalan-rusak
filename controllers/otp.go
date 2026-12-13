@@ -1,15 +1,20 @@
 package controllers
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
+	"io"
+	"log"
 	"math/big"
 	"net"
+	"net/http"
 	"net/netip"
 	"net/smtp"
 	"os"
@@ -32,7 +37,7 @@ const (
 	otpAttemptsPerIP    = 30
 	otpBucketCapacity   = 10000
 	otpDeliveryCapacity = 16
-	otpIOTimeout        = 10 * time.Second
+	otpIOTimeout        = 15 * time.Second
 )
 
 var (
@@ -370,13 +375,28 @@ func sendOTPEmail(toEmail, subject, body string) bool {
 	if from == "" {
 		from = user
 	}
-	if host == "" || port == "" || user == "" || pass == "" || strings.ContainsAny(toEmail+from, "\r\n") {
+	if strings.ContainsAny(toEmail+from, "\r\n") {
+		return false
+	}
+
+	fromHeader := from
+	if fromHeader != "" && !strings.Contains(fromHeader, "<") {
+		fromHeader = fmt.Sprintf("ROADIS <%s>", from)
+	}
+
+	// Gunakan Resend HTTPS API jika SMTP_HOST adalah smtp.resend.com (lebih cepat & bebas delay/blokir port 587)
+	if strings.EqualFold(host, "smtp.resend.com") && pass != "" && fromHeader != "" {
+		return sendViaResendAPI(toEmail, fromHeader, subject, body, pass)
+	}
+
+	if host == "" || port == "" || user == "" || pass == "" {
 		return false
 	}
 
 	deadline := time.Now().Add(otpIOTimeout)
 	conn, err := (&net.Dialer{Deadline: deadline}).Dial("tcp", net.JoinHostPort(host, port))
 	if err != nil {
+		log.Printf("[ROADIS OTP] SMTP dial gagal (%s:%s): %v", host, port, err)
 		return false
 	}
 	defer conn.Close()
@@ -386,31 +406,71 @@ func sendOTPEmail(toEmail, subject, body string) bool {
 	}
 	client, err := smtp.NewClient(conn, host)
 	if err != nil {
+		log.Printf("[ROADIS OTP] SMTP client gagal: %v", err)
 		return false
 	}
 	if err := client.StartTLS(&tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}); err != nil {
+		log.Printf("[ROADIS OTP] SMTP StartTLS gagal: %v", err)
 		return false
 	}
 	if err := client.Auth(smtp.PlainAuth("", user, pass, host)); err != nil {
+		log.Printf("[ROADIS OTP] SMTP auth gagal: %v", err)
 		return false
 	}
 	if err := client.Mail(from); err != nil {
+		log.Printf("[ROADIS OTP] SMTP Mail gagal: %v", err)
 		return false
 	}
 	if err := client.Rcpt(toEmail); err != nil {
+		log.Printf("[ROADIS OTP] SMTP Rcpt gagal: %v", err)
 		return false
 	}
 	data, err := client.Data()
 	if err != nil {
+		log.Printf("[ROADIS OTP] SMTP Data gagal: %v", err)
 		return false
-	}
-	fromHeader := from
-	if !strings.Contains(fromHeader, "<") {
-		fromHeader = fmt.Sprintf("ROADIS <%s>", from)
 	}
 	message := fmt.Sprintf("To: %s\r\nFrom: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=\"UTF-8\"\r\n\r\n%s", toEmail, fromHeader, subject, body)
 	if _, err := data.Write([]byte(message)); err != nil {
+		log.Printf("[ROADIS OTP] SMTP write gagal: %v", err)
 		return false
 	}
-	return data.Close() == nil
+	if err := data.Close(); err != nil {
+		log.Printf("[ROADIS OTP] SMTP close gagal: %v", err)
+		return false
+	}
+	return true
+}
+
+func sendViaResendAPI(toEmail, fromHeader, subject, htmlBody, apiKey string) bool {
+	payload, err := json.Marshal(map[string]any{
+		"from":    fromHeader,
+		"to":      []string{toEmail},
+		"subject": subject,
+		"html":    htmlBody,
+	})
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), otpIOTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.resend.com/emails", bytes.NewReader(payload))
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := (&http.Client{Timeout: otpIOTimeout}).Do(req)
+	if err != nil {
+		log.Printf("[ROADIS OTP] Resend API error: %v", err)
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		log.Printf("[ROADIS OTP] Resend API HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+		return false
+	}
+	return true
 }
