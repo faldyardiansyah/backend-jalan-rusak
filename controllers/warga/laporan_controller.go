@@ -741,3 +741,81 @@ func CekJalan(c *gin.Context) {
 		"data":    hasil,
 	})
 }
+
+func DeleteLaporanWarga(c *gin.Context) {
+	userIDVal, exists := c.Get("user_id")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{
+			"status":  "error",
+			"message": "User tidak terautentikasi",
+		})
+		return
+	}
+	var userID uint
+	switch v := userIDVal.(type) {
+	case uint:
+		userID = v
+	case float64:
+		userID = uint(v)
+	case int:
+		userID = uint(v)
+	}
+	if userID == 0 || config.DB == nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"status":  "error",
+			"message": "User ID tidak valid atau koneksi database tidak tersedia",
+		})
+		return
+	}
+
+	// ini untuk ambil valisasi id dari url 
+	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"status":  "error",
+			"message": "ID laporan tidak valid",
+		})
+		return
+	}
+
+	db := config.DB.WithContext(c.Request.Context())
+
+	//  cari laporan milik user yang bersangkutan
+	var laporan models.LaporanKerusakan
+	if err := db.Where("id = ? AND user_id = ? AND deleted_at IS NULL", uint(id), userID).First(&laporan).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{
+			"status":  "error",
+			"message": "Laporan tidak ditemukan atau bukan milik Anda",
+		})
+		return
+	}
+
+	// tolak hapus jika laporan sudah di proses atau selesai
+	status := strings.ToLower(strings.TrimSpace(laporan.Status))
+	if status == "proses" || status == "selesai" {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"status":  "error",
+			"message": "Laporan yang sedang diproses atau selesai tidak dapat dihapus",
+		})
+		return
+	}
+
+	// hapus laporan dari database
+	if err := db.Delete(&laporan).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"status":  "error",
+			"message": "Gagal menghapus laporan",
+		})
+		return
+	}
+
+	// hapus file foto dari storage VPS agar disk tak penuh 
+	if laporan.ImageURL != "" {
+		_ = LaporanDeleter(laporan.ImageURL, utils.MediaScope{Purpose: utils.ReportPhoto, Owner: userID})
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"status":  "success",
+		"message": "Laporan berhasil dihapus",
+	})
+}

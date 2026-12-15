@@ -43,6 +43,7 @@ func SetupRoutes(r *gin.Engine) {
 			warga.POST("/laporan/:id/chat", controllers.SendPesanWarga)
 			warga.GET("/cek-jalan", wargaController.CekJalan)
 			warga.POST("/ai/analyze", wargaController.AnalyzeRoadDamage)
+			warga.DELETE("/laporan/:id", wargaController.DeleteLaporanWarga)
 		}
 
 		admin := api.Group("/admin")
