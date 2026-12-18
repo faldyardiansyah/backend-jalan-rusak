@@ -440,6 +440,18 @@ func DeleteAccount(c *gin.Context) {
 	}
 
 	oldAvatar := currentAvatar(user)
+	// Bebaskan email agar bisa dipakai daftar ulang tanpa melanggar foreign key laporan/chat lama
+	anonymizedEmail := "deleted_" + time.Now().Format("20060102150405") + "_" + user.Email
+	if len(anonymizedEmail) > 180 {
+		anonymizedEmail = anonymizedEmail[:180]
+	}
+	if err := config.DB.WithContext(c.Request.Context()).Model(&user).Update("email", anonymizedEmail).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"status":  "error",
+			"message": "Gagal menghapus akun",
+		})
+		return
+	}
 	if err := config.DB.WithContext(c.Request.Context()).Delete(&user).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"status":  "error",
