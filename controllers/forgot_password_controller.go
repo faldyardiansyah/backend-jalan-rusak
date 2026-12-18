@@ -64,6 +64,15 @@ func SendRegisterOTP(c *gin.Context) {
 		respondOTPError(c, http.StatusBadRequest, "Jawaban verifikasi keamanan (CAPTCHA) salah atau sudah kedaluwarsa")
 		return
 	}
+	if config.DB != nil {
+		var count int64
+		if err := config.DB.WithContext(c.Request.Context()).Model(&models.User{}).
+			Where("email = ?", normalizeOTPEmail(input.Email)).
+			Count(&count).Error; err == nil && count > 0 {
+			respondOTPError(c, http.StatusConflict, "Email sudah terdaftar. Silakan masuk dengan akun Anda.")
+			return
+		}
+	}
 	requestOTP(c, registerOTPs, input.Email)
 }
 
