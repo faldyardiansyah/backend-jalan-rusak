@@ -94,6 +94,7 @@ func SetupRoutes(r *gin.Engine) {
 		// Self Profile Endpoints
 		api.GET("/profile", controllers.GetProfile)
 		api.PUT("/profile", controllers.UpdateProfile)
+		api.DELETE("/profile", controllers.DeleteAccount)
 		api.PUT("/profile/password", controllers.ChangePassword)
 		api.PUT("/profile/avatar", controllers.UploadAvatar)
 		api.DELETE("/profile/avatar", controllers.DeleteAvatar)

@@ -405,3 +405,55 @@ func DeleteAvatar(c *gin.Context) {
 		"message": "Avatar berhasil dihapus",
 	})
 }
+
+// DELETE /api/profile
+func DeleteAccount(c *gin.Context) {
+	userID, ok := getUserIDFromContext(c)
+	if !ok {
+		return
+	}
+	if config.DB == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"status":  "error",
+			"message": "Koneksi database tidak tersedia",
+		})
+		return
+	}
+
+	var user models.User
+	if err := config.DB.WithContext(c.Request.Context()).
+		Where("id = ? AND deleted_at IS NULL", userID).
+		First(&user).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{
+			"status":  "error",
+			"message": "Akun tidak ditemukan",
+		})
+		return
+	}
+
+	if user.Role != models.RoleWarga {
+		c.JSON(http.StatusForbidden, gin.H{
+			"status":  "error",
+			"message": "Akun administrator tidak dapat dihapus melalui menu ini",
+		})
+		return
+	}
+
+	oldAvatar := currentAvatar(user)
+	if err := config.DB.WithContext(c.Request.Context()).Delete(&user).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"status":  "error",
+			"message": "Gagal menghapus akun",
+		})
+		return
+	}
+
+	if oldAvatar != "" {
+		_ = AvatarDeleter(oldAvatar, utils.MediaScope{Purpose: utils.ProfileAvatar, Owner: user.ID})
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"status":  "success",
+		"message": "Akun berhasil dihapus secara permanen",
+	})
+}
